@@ -555,15 +555,16 @@ class Money(unittest.TestCase):
     def test_the_shops_rights_cover_its_own_limits_only(self):
         iam = (Path(__file__).resolve().parents[2] / "infra/iam.tf").read_text("utf-8")
         allowed = re.findall(r'"(RATE#[^"]*)"', iam.split("shop_both = [")[1].split("]")[0])
-        self.live()
         with mock.patch.object(self.x.store, "allow", return_value=True) as allow:
+            self.checkout()  # without Stripe
+            self.live()
             self.checkout()
             shop.shop_post(self.ctx(), "/fraga", Query(js.form({"namn": "A", "epost": "a@b.se", "meddelande": "Hej"}.items())))
             shop.shop_post(self.ctx(), "/nyhetsbrev", Query("epost=a@b.se"))
             self.x.store.write(update("PRODUCT", key(self.p["id"]), "SET #stock = :z, #soon = :one", z=0, one=1))
             shop.shop_post(self.ctx(), "/bevaka", Query(f"produkt={self.p['id']}&epost=a@b.se"))
         used = ["RATE#" + c.args[0] for c in allow.call_args_list]
-        self.assertEqual(len(used), 6)
+        self.assertEqual(len(used), 8)
         for k in used:
             self.assertTrue(any(fnmatchcase(k, a) for a in allowed), k)
         for k in ("RATE#u1", "RATE#nadmin", "RATE#pw1", "RATE#fa@b.se", "RATE#f*"):  # the admin app's

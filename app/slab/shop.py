@@ -553,6 +553,9 @@ def buy(x, p, b, f) -> Page:
         c = market.quote(x, p, "")
     if c.get("err"):
         return again(400, c["err"])
+    # Test orders are free to make, so robots could fill the list with them. Before the price, so the live check in tools/smoke.py gets here without ordering.
+    if not stripe.connected(x) and not (x.store.allow("t" + js.ascii_lower(f["epost"]), 10, HOUR, sliding=False) and x.store.allow("t*", 60, HOUR, sliding=False)):
+        return again(429, "Många testköp på kort tid. Försök igen om en timme.")
     if js.num(b.get("pris")) != c["total"]:
         return again(409, "Beloppet har ändrats. Kontrollera det nya beloppet och betala igen." if c["off"] else
                      "Priset har ändrats sedan du öppnade sidan. Kontrollera det nya priset och försök igen.")
@@ -561,9 +564,6 @@ def buy(x, p, b, f) -> Page:
     test, pay, d = 0 if stripe.live(x) else 1, stripe.connected(x), c.get("d") or {}  # test orders never touch the real stock
     if b.get("test") == "1" and not test:  # the page said that no money is taken, but Stripe has been connected since
         return again(409, "Butiken tar nu emot riktiga betalningar. Kontrollera beloppet och betala igen.")
-    # Test orders are free to make, so robots could fill the list with them.
-    if not pay and not (x.store.allow("t" + js.ascii_lower(f["epost"]), 10, HOUR, sliding=False) and x.store.allow("t*", 60, HOUR, sliding=False)):
-        return again(429, "Många testköp på kort tid. Försök igen om en timme.")
     o = new_order(x, product_id=p["id"], product_name=p["name"], wood=p["wood"], category=p["category"], amount=c["total"], rea=p["price"] - c["total"] - c["off"], discount=c["off"],
                   discount_code=c["code"] if c["off"] else "", discount_id=d.get("id"), dpk=d.get("dpk") or "", store=f["butik"], pay="Stripe" if pay else "Test",
                   name=f["namn"], phone=f["telefon"], city=town(f["ort"]), email=f["epost"], status=orders.WAITING if pay else "Ny", test=test,

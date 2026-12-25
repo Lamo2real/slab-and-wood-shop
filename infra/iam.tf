@@ -10,10 +10,10 @@ locals {
 
   # Partitions of the table that the public shop may use. Accounts, sessions, login links
   # and campaigns are missing on purpose. SALE and PRICELOG may be read, never written.
-  # RATE: only the shop's own limits (sign-up, wait, question), never those of the admin login.
+  # RATE: only the shop's own limits (sign-up, wait, question, test purchase), never those of the admin login.
   shop_both = [
     "PRODUCT", "DISCOUNT", "PCODE", "CODE#*", "SUB", "SUBMAIL#*", "ORDER", "REF#*", "CS#*",
-    "PENDING", "BUYER#*", "WAIT", "RATE#s*", "RATE#w*", "RATE#q*",
+    "PENDING", "BUYER#*", "WAIT", "RATE#s*", "RATE#w*", "RATE#q*", "RATE#t*",
   ]
   shop_read  = concat(local.shop_both, ["PRICE", "STORE", "POST", "SETTING", "SALE", "PRICELOG"])
   shop_write = concat(local.shop_both, ["JOB", "SEQ"])

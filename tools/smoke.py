@@ -1,15 +1,17 @@
 """Checks the live site after a deploy: python tools/smoke.py <file from "terraform output -json">
 
-Changes nothing and never signs in. Works both while the shop is closed and when it is open.
+Orders nothing and never signs in. The only trace is a counter of tries, which disappears by itself. Works both while the shop is closed and when it is open.
 Set SEARCH_VISIBLE=true when search engines may show the shop. The log is public, so the API address,
 which only CloudFront should use, is never printed.
 """
 import http.client
 import json
 import os
+import re
 import sys
 import time
-from urllib.parse import urlsplit
+from html import unescape
+from urllib.parse import urlencode, urlsplit
 
 WAIT = 300                           # seconds: a new key and new settings take some minutes to reach all of CloudFront
 CLOSED, PAGE = "Vi öppnar snart", '<div class="page">'
@@ -88,6 +90,22 @@ def checks(shop: str, admin: str, apis: dict[str, str], visible: bool) -> list:
     def own_form():                  # nothing is there, so nothing happens, but the right Origin must be let in
         page(ask(shop, "/finns-inte", "POST", "", Content_Type=FORM, Origin=shop), 404)
 
+    def purchase():
+        """A purchase with a wrong price goes through everything up to the order itself, so a missing right shows here."""
+        for path in dict.fromkeys(re.findall(r'href="(/produkt/[a-z0-9-]+)"', ask(shop, "/bordsplankor").text)):
+            till = path.replace("/produkt/", "/kassa/")
+            r = ask(shop, till)
+            if r.code == 200:
+                break
+        else:
+            print("      nothing is for sale, so no purchase was tried", flush=True)
+            return
+        store = re.search(r'name="butik" value="([^"]*)"', r.text)
+        need(store, "no store to choose")
+        form = {"pris": -1, "butik": unescape(store[1]), "namn": "Kontroll", "telefon": "0", "ort": "Kontroll", "epost": f"kontroll{time.time_ns()}@example.test"}
+        r = ask(shop, till, "POST", urlencode(form), Content_Type=FORM, Origin=shop)
+        need(r.code == 409 and "Priset har ändrats" in r.text, f"status {r.code}")
+
     def no_admin_picture():
         r = ask(admin, "/img/finns-inte.jpg")
         need(r.code == 404 and r.text == "Finns inte", f"status {r.code}")
@@ -115,6 +133,7 @@ def checks(shop: str, admin: str, apis: dict[str, str], visible: bool) -> list:
         ("the admin API is closed to others", lambda: direct("admin")),
         ("form from another site is refused", foreign_form),
         ("form from the shop is let in", own_form),
+        ("a purchase reaches the price check", purchase),
         ("missing picture gives the shop's page", lambda: page(ask(shop, "/img/finns-inte.jpg"), 404)),
         ("missing picture in admin", no_admin_picture),
         ("path with dots", lambda: odd("/%2e%2e/x")),
