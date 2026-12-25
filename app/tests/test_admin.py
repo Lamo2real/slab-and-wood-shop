@@ -461,6 +461,19 @@ class Shop(Case):
         self.assertEqual((r.code, r.body), (409, {"error": admin.TAKEN}))
         self.assertEqual(self.x.store.get("ORDER", key(1))["status"], "Avbruten")
 
+    def test_an_old_screen_cannot_cancel_a_paid_order(self):
+        self.order(1, paid=1)  # paid after the screen was opened
+        stock = self.x.store.get("PRODUCT", key(1))["stock"]
+        r = self.put("orders/1", {"status": "Avbruten", "was": "Väntar på betalning"})
+        self.assertEqual((r.code, r.body), (409, {"error": admin.TAKEN}))
+        o = self.x.store.get("ORDER", key(1))
+        self.assertEqual((o["status"], o["paid"], self.x.store.get("PRODUCT", key(1))["stock"]), ("Ny", 1, stock))
+        app = (Path(__file__).resolve().parents[1] / "admin/app.js").read_text("utf-8")
+        sent = re.findall(r"put\(\{ status: [^}]*\}\)", app)  # every button must say which status the screen showed
+        self.assertEqual(len(sent), 2)
+        for s in sent:
+            self.assertIn("was: o.status", s)
+
     def test_stats(self):
         month = js.today(self.t)[:7]
         self.assertEqual(self.ok("stats", sid=self.me)["period"], month)

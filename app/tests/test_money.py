@@ -597,6 +597,17 @@ class Money(unittest.TestCase):
         self.assertEqual((again.code, again.to, first.to), (303, first.to, first.to))
         self.assertEqual((len(self.x.store.query("ORDER")), self.product()["stock"]), (1, 0))
 
+    def test_the_way_back_when_the_product_is_coming_again(self):
+        self.live()
+        self.x.store.write(update("PRODUCT", key(self.p["id"]), "SET #soon = :one", one=1))
+        self.press()
+        url = "/produkt/" + self.p["slug"]
+        mine, other = self.back(path=url).html, self.back("", url).html
+        self.assertIn("Fortsätt ditt köp", mine)
+        self.assertNotIn("Slut just nu", mine)
+        self.assertIn("Slut just nu", other)
+        self.assertNotIn("Fortsätt ditt köp", other)
+
     def test_nobody_else_gets_that_order(self):
         self.live()
         self.press()

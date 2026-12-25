@@ -273,7 +273,7 @@ BACK = {"bordsplankor": "Bordsplankor", "mobler": "Möbler", "bordsskivor": "Bor
 
 
 def product_box(x, p, waiting, mine=None) -> str:
-    if later(p):
+    if later(p) and not (mine and can_buy(p)):
         form = ('<p class="msg" role="status" style="margin-top:18px">Tack! Vi mejlar dig när den finns igen.</p>' if waiting else
                 '<p style="margin:14px 0 18px">Skriv din e-post, så får du ett mejl när den går att köpa.</p><form method="post" action="/bevaka">'
                 f'<input type="hidden" name="produkt" value="{p["id"]}"><input class="hp" name="webb" tabindex="-1" autocomplete="off" aria-hidden="true"><label class="fld"><span>E-post</span>'

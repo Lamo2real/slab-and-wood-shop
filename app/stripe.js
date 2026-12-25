@@ -98,7 +98,7 @@ export async function payPage(o) {
 // The only place an order becomes paid. The answer always comes from Stripe.
 export async function settle(o, failed) {
   if (!o || o.status !== WAIT) return o;
-  let s; try { s = await payPage(o); } catch (e) { if (!o.session && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 403 && e.status !== 429) release(o); else throw e; return get('SELECT * FROM orders WHERE id=?', o.id); }
+  let s; try { s = await payPage(o); } catch (e) { if (!o.session && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 403 && e.status !== 409 && e.status !== 429) release(o); else throw e; return get('SELECT * FROM orders WHERE id=?', o.id); }
   if (s.payment_status === 'paid') {
     if (s.amount_total !== o.amount * 100 || s.currency !== 'sek' || s.client_reference_id !== o.ref) throw new Error('Betalningen matchar inte order ' + o.ref);
     markPaid(o);

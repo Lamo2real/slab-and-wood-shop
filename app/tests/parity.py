@@ -56,6 +56,7 @@ class Stripe:
         if who == "unknown": return err(401, "bad key")
         if who == "norights": return err(403, "no <rights>")
         if self.fail == 1: return 200, None                  # an answer that cannot be read counts as no answer
+        if self.fail == 409: self.fail = 0; return err(409, "busy")  # once: still working on the first click
         if self.fail: return err(self.fail, "down")
         m = re.fullmatch(r"/v1/checkout/sessions(?:/(\w+)(/expire)?)?", path)
         if not m: return err(404, "no")
@@ -378,6 +379,10 @@ def money(r):
     edit(r, "bookmatch-ek", stock=1); r.get(K, note="new kop"); press("first"); r.get(K, note="back", **me); r.get("/produkt/bookmatch-ek", note="own", **me); r.get(K, note="somebody else")
     press("the same page"); press("other details", namn="Annan"); press("shows a code", kod="NEJ", anvand=1); press("wrong code", kod="NEJ"); r.do(paid); press("already paid"); press("old form"); r.get(K, note="bought", **me); order(r, "PUT", {"status": "Avbruten", "was": "Ny"}); order(r, "PUT", {"status": "Klar att hämta", "was": "Ny"}, note="old screen"); success(r, "cancelled by the shop")
     r.do(lambda s: setattr(s.stripe, "fail", 500)); press("Stripe down"); press("Stripe still down"); r.do(lambda s: setattr(s.stripe, "fail", 0)); press("Stripe up"); r.api("orders"); order(r, "PUT", {"resolve": "paid", "password": PASS}, note="too early to choose"); order(r, "PUT", {"status": "Avbruten"}, note="ended by staff"); r.api("products"); edit(r, "bookmatch-ek", stock=2)
+    # A double click while Stripe still makes the page, a product that is coming again, and staff with an old screen
+    edit(r, "bookmatch-ek", stock=1, soon=1); r.do(lambda s: setattr(s.stripe, "fail", 500)); press("no page yet"); r.do(lambda s: setattr(s.stripe, "fail", 409)); press("Stripe is busy with the first click"); r.api("orders")
+    r.get("/produkt/bookmatch-ek", note="own, coming again", **me); r.get("/produkt/bookmatch-ek", note="somebody else, coming again"); r.do(paid); success(r, "paid while staff looked")
+    order(r, "PUT", {"status": "Avbruten", "was": "Väntar på betalning"}, note="old screen, already paid"); r.api("orders"); r.api("products"); order(r, "PUT", {"status": "Avbruten", "was": "Ny"}); edit(r, "bookmatch-ek", stock=2, soon=0)
     # Questions
     Q = {"namn": "A", "epost": "a@example.test", "meddelande": "Hej <b>\r\nåäö 😀", "produkt": "2"}
     for x in ({"webb": "spam"}, {"epost": "x"}, {"namn": ""}, {"meddelande": " "}, {}, {"produkt": "99"}): r.post("/fraga", Q | x, note=str(x))
