@@ -178,6 +178,16 @@ class Web(unittest.TestCase):
         web.shop.shop_post.return_value = Page(303, to="/x", kod="hej-1")
         self.assertIn("kod=HEJ-1;", self.go("POST", "/kassa/x").cookies[0])
 
+    def test_only_the_checkout_gives_the_browser_its_own_mark(self):
+        c = self.go(url="/kassa/x").cookies
+        self.assertRegex(c[0], r"^kop=[\w-]{32}; HttpOnly; SameSite=Lax; Path=/; Max-Age=7200; Secure$")
+        self.assertNotEqual(c, self.go(url="/kassa/x").cookies)
+        mine = "k" * 32
+        self.assertTrue(self.go("POST", "/kassa/x", cookie=f"a=1; kop={mine}").cookies[0].startswith(f"kop={mine};"))
+        self.assertEqual(web.shop.shop_post.call_args[0][-1], mine)
+        self.assertEqual(self.go(url="/", cookie="kop=kort").cookies, [])
+        self.assertEqual(web.shop.shop_get.call_args[0][-1], "")
+
     def test_headers(self):
         h = self.go().headers
         self.assertEqual((h["Cache-Control"], h["X-Frame-Options"], h["Strict-Transport-Security"]), ("no-store", "DENY", "max-age=31536000"))

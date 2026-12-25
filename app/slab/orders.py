@@ -7,7 +7,7 @@ from __future__ import annotations
 from slab import js, market
 from slab.check import Bad
 from slab.store import Op, check, delete, key, put, shape, update
-from slab.vault import same
+from slab.vault import same, sha
 
 WAITING, CANCELLED, FETCHED = "Väntar på betalning", "Avbruten", "Hämtad"
 STATUSES = {"order": ("Ny", "Klar att hämta", FETCHED, CANCELLED), "question": ("Ny", "Besvarad")}
@@ -16,7 +16,7 @@ STRIPE = ("SETTING", "stripe")
 EMPTY = {"product_id": None, "product_name": "", "wood": "", "category": "", "amount": None, "rea": 0, "discount": 0,
          "discount_code": "", "discount_id": None, "dpk": "", "store": "", "pay": "", "name": "", "phone": "", "city": "",
          "email": "", "message": "", "status": "Ny", "test": 0, "paid": 0, "hidden": 0, "token": "", "session": "",
-         "expires": 0, "base": ""}
+         "expires": 0, "base": "", "browser": ""}
 
 
 def _tx(x, fn):
@@ -47,6 +47,16 @@ def by_session(x, cs: str) -> dict | None:
 def by_token(x, ref, token) -> dict | None:
     o = by_ref(x, ref)
     return o if o and o["token"] and same(o["token"], js.string(token)) else None
+
+
+def _link(browser: str, product_id: int) -> str:
+    return f"REF#K-{browser}-{product_id}"
+
+
+def mine(x, kop: str, product_id: int) -> dict | None:
+    """The last order this browser made for the product. kop is the secret in its cookie; only a fingerprint is stored."""
+    o = _by(x, _link(sha(kop), product_id)) if kop else None
+    return o if o and o["token"] and o["status"] != CANCELLED else None
 
 
 def pending(x) -> list[dict]:
@@ -129,13 +139,18 @@ def _take(p: dict, cond: str, **vals) -> Op:
 def reserve(x, o: dict, p: dict, code: str, rev: int) -> str:
     """Saves the order `o` for the product `p` as the customer saw it, and takes the plank off the shelf.
 
-    "ok", "changed" (another price than shown), "sold" or "locked" (Stripe is being changed; try again)."""
+    "ok", "changed" (another price than shown), "sold", "locked" (Stripe is being changed; try again)
+    or "mine" (the same browser already has an unfinished order for this product)."""
     o = {**EMPTY, **o}
 
     def fn():
         now, s, ref = x.now(), x.store.get(*STRIPE), x.store.get("REF#" + o["ref"])
         if ref:  # ours: an earlier try got through although its answer was lost. Another's: nothing is saved.
             return [], "ok" if ref["id"] == o["id"] else "locked"
+        link = _link(o["browser"], p["id"]) if o["browser"] else ""
+        was = x.store.get(link) if link else None
+        if was and (by_id(x, was["id"]) or {}).get("status") == WAITING:
+            return [], "mine"
         if not s or s["rev"] != rev or s["lock_until"] >= now:
             return [], "locked"
         q = market.quote(x, p, code, o["email"])
@@ -166,6 +181,9 @@ def reserve(x, o: dict, p: dict, code: str, rev: int) -> str:
             ops.append(_one_more_order(o))
         old = {"ttl": now // 1000 + 30 * 86400} if o["test"] else {}  # test orders disappear by themselves after 30 days
         ops += [put("ORDER", key(o["id"]), {**o, **old}), put("REF#" + o["ref"], "-", {"id": o["id"], **old})]
+        if link:
+            again = {"cond": "#id = :was", "was": was["id"]} if was else {}
+            ops.append(put(link, "-", {"id": o["id"], "ttl": now // 1000 + 86400}, **again))
         if o["status"] == WAITING:
             ops.append(put("PENDING", key(o["id"]), {"id": o["id"], "created": o["created"]}))
         return ops, "ok"
@@ -225,11 +243,14 @@ def _editable(x, id: int) -> dict:
     return o
 
 
-def set_status(x, id: int, status) -> None:
+def set_status(x, id: int, status, was=None) -> None:
+    """was: the status the screen showed. Another one now means that a colleague was faster."""
     def fn():
         o = _editable(x, id)
         if status not in STATUSES[o["kind"]]:
             raise Bad("Ogiltig status")
+        if was is not None and o["status"] not in (was, status):
+            raise Bad("Någon annan har ändrat detta. Ladda om och försök igen.", 409)
         ops, back = [], status == CANCELLED
         if _real(o) and (o["status"] == CANCELLED) != back:  # cancelling returns the item to stock, undoing takes it back
             ops = _give_back(x, o) if back else _take_again(x, o)
@@ -245,7 +266,7 @@ def remove(x, id: int) -> None:
             raise Bad("Avsluta eller avbryt beställningen först")
         same_status = {"cond": "#status = :old AND #hidden = :zero", "old": o["status"], "zero": 0}
         if _real(o) and o["paid"]:  # the sale stays in the statistics, the customer does not
-            gone = dict.fromkeys(("name", "phone", "email", "message", "token", "session"), "")
+            gone = dict.fromkeys(("name", "phone", "email", "message", "token", "session", "browser"), "")
             if set(o.get("city") or "") & set("0123456789,"):  # more than a town, maybe a street address
                 gone["city"] = ""
             sets = ", ".join(f"#{k} = :{k}" for k in gone)

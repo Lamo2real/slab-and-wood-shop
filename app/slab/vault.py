@@ -72,6 +72,11 @@ def _code(e: ClientError) -> str:
     return e.response.get("Error", {}).get("Code", "")
 
 
+def gone(e: Exception) -> bool:
+    """The sealed value no longer exists. Every other error may go away by itself."""
+    return isinstance(e, ClientError) and _code(e) == "ParameterNotFound"
+
+
 class SsmVault:
     """SecureStrings below prefix, for example /slabwood/prod. The database only holds a reference, "ssm:<random>"."""
 

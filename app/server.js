@@ -55,8 +55,10 @@ http.createServer(async (req, res) => {
     const pv = goodTicket('preview', (req.headers.cookie || '').match(/(?:^|; )pv=([\w.-]+)/)?.[1]), after = ['/tack', '/kassa-avbruten', '/bekrafta', '/avsluta'].includes(path);
     if (!siteOpen() && !pv && !after) return send(res, 503, closed(), undefined, { 'Retry-After': '86400' });
     const okKod = v => /^[A-Za-z0-9-]{3,24}$/.test(v || '') ? v.toUpperCase() : '', fromLink = okKod(u.searchParams.get('kod')), kod = fromLink || okKod((req.headers.cookie || '').match(/(?:^|; )kod=([\w-]+)/)?.[1]);
-    const r = read ? await shopGet(path, u.searchParams, kod) : await shopPost(path, new URLSearchParams((await body(req, 2e4)).toString()));
-    const keep = okKod(r.kod) || fromLink, set = keep ? { 'Set-Cookie': `kod=${keep}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${SECURE ? '; Secure' : ''}` } : {};
+    // Only this browser knows kop, so an unfinished order can be found again. Sent with the checkout page: a double click has it too.
+    const till = path.startsWith('/kassa/'), kop = (req.headers.cookie || '').match(/(?:^|; )kop=([\w-]{32})(?![\w-])/)?.[1] || (till ? randomBytes(24).toString('base64url') : '');
+    const r = read ? await shopGet(path, u.searchParams, kod, kop) : await shopPost(path, new URLSearchParams((await body(req, 2e4)).toString()), kop);
+    const keep = okKod(r.kod) || fromLink, set = { 'Set-Cookie': [...(keep ? [`kod=${keep}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${SECURE ? '; Secure' : ''}`] : []), ...(till ? [`kop=${kop}; HttpOnly; SameSite=Lax; Path=/; Max-Age=7200${SECURE ? '; Secure' : ''}`] : [])] };
     if (r.html) r.html = dress(path, r.html, okKod(r.kod) || kod);
     return r.to ? send(res, r.code, '', undefined, { Location: r.to, ...set }) : send(res, r.code, !siteOpen() && pv ? r.html.replace('<div class="page">', '<div class="pvb">Förhandsvisning. Butiken är inte öppen för kunder än.</div><div class="page">') : r.html, undefined, set);
   } catch (e) {

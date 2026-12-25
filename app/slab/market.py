@@ -52,8 +52,11 @@ def off(d) -> str:
 
 
 # ---------- discounts ----------
-def quote(x, p: dict, code, email=None) -> dict:
-    """What the customer pays. Reads the store directly, because orders.reserve decides with it."""
+def quote(x, p: dict, code, email=None, own=None) -> dict:
+    """What the customer pays. Reads the store directly, because orders.reserve decides with it.
+
+    own: the customer's own unfinished order. A new one replaces it, so it does not count."""
+    own = own if own and not own["test"] else None  # test orders are never counted
     code = js.cut(js.trim(js.string(code) if js.truthy(code) else "").upper(), 30)
     price = sale.cost(x, p, x.store.query("SALE"))["price"]
     none = {"total": price, "off": 0, "code": code}
@@ -71,9 +74,9 @@ def quote(x, p: dict, code, email=None) -> dict:
         return bad(f"Koden börjar gälla {js.sv_date(d['starts'])}.")
     if d["ends"] and d["ends"] < now:
         return bad("Koden har gått ut.")
-    if d["max_uses"] is not None and d["used"] >= d["max_uses"]:
+    if d["max_uses"] is not None and d["used"] - bool(own and (own["dpk"], own["discount_id"]) == (ref["dpk"], d["id"])) >= d["max_uses"]:
         return bad("Koden är redan använd så många gånger som den gäller.")
-    if d["first_order"] and email and (x.store.get("BUYER#" + js.ascii_lower(email)) or {}).get("n", 0) > 0:
+    if d["first_order"] and email and (x.store.get("BUYER#" + js.ascii_lower(email)) or {}).get("n", 0) - bool(own and js.ascii_lower(own["email"]) == js.ascii_lower(email)) > 0:
         return bad("Koden gäller bara ditt första köp.")
     o = price * d["value"] // 100 if d["kind"] == "percent" else d["value"]
     if price - o < 3:

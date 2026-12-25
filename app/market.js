@@ -14,14 +14,15 @@ export const welcome = () => S('welcome_on') === '1' ? { kind: S('welcome_kind')
 export const off = d => d.kind === 'percent' ? `${d.value} %` : `${d.value} kr`;
 
 // ---------- discounts ----------
-export function quote(p, code, email) {
+// own: the customer's own unfinished order. A new one replaces it, so it does not count.
+export function quote(p, code, email, own) {
   code = String(code || '').trim().toUpperCase().slice(0, 30); const { price } = cost(p), none = { total: price, off: 0, code }; if (!code) return none;
   const d = get('SELECT * FROM discounts WHERE code=?', code), bad = err => ({ ...none, err }), t = today();
   if (!d || !d.active) return bad('Koden finns inte. Kontrollera att den är rätt skriven.');
   if (d.starts > t) return bad(`Koden börjar gälla ${svDate(d.starts)}.`);
   if (d.ends && d.ends < t) return bad('Koden har gått ut.');
-  if (d.max_uses != null && d.used >= d.max_uses) return bad('Koden är redan använd så många gånger som den gäller.');
-  if (d.first_order && email && get("SELECT 1 FROM orders WHERE kind='order' AND test=0 AND status<>'Avbruten' AND lower(email)=lower(?)", email)) return bad('Koden gäller bara ditt första köp.');
+  if (d.max_uses != null && d.used - (own && !own.test && own.discount_id === d.id ? 1 : 0) >= d.max_uses) return bad('Koden är redan använd så många gånger som den gäller.');
+  if (d.first_order && email && get("SELECT 1 FROM orders WHERE kind='order' AND test=0 AND status<>'Avbruten' AND lower(email)=lower(?) AND id<>?", email, own?.id ?? 0)) return bad('Koden gäller bara ditt första köp.');
   const o = d.kind === 'percent' ? Math.floor(price * d.value / 100) : d.value;
   return price - o < 3 ? bad(`Koden gäller köp över ${kr(d.value + 3)}.`) : { total: price - o, off: o, code, d };
 }

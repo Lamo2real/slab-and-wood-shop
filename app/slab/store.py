@@ -72,7 +72,7 @@ SHAPES = {k: tuple(v.split()) for k, v in {
     "PRICELOG": "product_id n price rea at",
     "CAMPAIGN": "id subject heading body image discount_id link button products status created started error version",
     "SUB": "id email status created confirmed code used",
-    "ORDER": "id ref kind created product_name amount store pay name phone city email message status test paid rea discount discount_code",
+    "ORDER": "id ref kind created product_name amount store pay name phone city email message expires status test paid rea discount discount_code",
     "USER": "id username email",
 }.items()}
 

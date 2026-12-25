@@ -387,7 +387,25 @@ def _users(x, m: str, asked: bool, id: int, b: dict, me: dict) -> ApiResult | No
     return None
 
 
-def _orders(x, m: str, id: int, b: dict) -> ApiResult:
+def _unpaid(x, o: dict, b: dict, u: dict) -> ApiResult:
+    """Ends an order that waits for payment. Stripe decides; staff only when Stripe has no answer left to give."""
+    if "resolve" in b:
+        if b["resolve"] not in ("paid", "unpaid"):
+            raise Bad("Ogiltig status")
+        _check_pw(x, u, b.get("password"))
+        return ApiResult({"status": stripe.resolve(x, o, b["resolve"] == "paid")["status"]})
+    try:
+        now = stripe.abandon(x, o)
+    except stripe.StripeError as e:
+        if not stripe.by_hand(x, o, e):
+            raise
+        return ApiResult({"status": o["status"], "ask": True})
+    if not now or now["status"] == orders.WAITING:
+        raise stripe.StripeError(stripe.DOWN)
+    return ApiResult({"status": now["status"]})
+
+
+def _orders(x, m: str, id: int, b: dict, u: dict) -> ApiResult:
     if m == "GET":
         try:
             stripe.sweep(x, 8.0)
@@ -398,10 +416,12 @@ def _orders(x, m: str, id: int, b: dict) -> ApiResult:
     o = x.store.get("ORDER", key(id))
     if not o or o.get("hidden"):
         raise Bad("Finns inte längre", 404)
+    if o["status"] == orders.WAITING and m == "PUT" and (b.get("status") == orders.CANCELLED or "resolve" in b):
+        return _unpaid(x, o, b, u)
     if o["status"] == orders.WAITING:
         raise Bad("Kunden betalar just nu. Vänta tills betalningen är klar.")
     if m == "PUT":
-        orders.set_status(x, id, b.get("status"))
+        orders.set_status(x, id, b.get("status"), b.get("was"))
     if m == "DELETE":
         orders.remove(x, id)
     return ApiResult()
@@ -525,7 +545,7 @@ def _route(x, req: Request, path: str, b: dict) -> ApiResult:
         if r := _users(x, m, n == n and n != 0, id, b, me):
             return r
     if t == "orders":
-        return _orders(x, m, id, b)
+        return _orders(x, m, id, b, u)
     if t == "stats" and m == "GET":
         if ids and not stats.valid(ids, js.today(x.now())):
             raise Bad("Välj en månad eller period")

@@ -110,6 +110,15 @@ test('cancelled and failed payments give the plank back', async () => {
   const o = (await api('orders')).j.find(x => x.ref === s.client_reference_id); assert.equal(o.status, 'Avbruten');
   fail = 1; const r = await buy('trissa-i-alm', a.price); fail = 0; assert.equal(r.code, 502); assert.match(r.t, /Inga pengar har dragits/);
 });
+test('going back or pressing twice leads to the own payment, never to somebody else\'s', async () => {
+  const s = 'bookmatch-ek', a = await product(s); assert.equal((await api('products/' + a.id, 'PUT', { ...a, stock: 1 })).code, 200);
+  const first = await page('/kassa/' + s), kop = first.h['set-cookie'].at(-1).split(';')[0], mine = { cookie: kop }; assert.match(kop, /^kop=[\w-]{32}$/);
+  const press = (o, x = {}) => page('/kassa/' + s, { method: 'POST', body: new URLSearchParams({ pris: a.price, butik: 'Stockholm', namn: 'Test Kund', telefon: '070', ort: 'Lund', epost: 'kund@example.test', ...x }).toString(), ...o });
+  const [x, y] = await Promise.all([press(mine), press(mine)]); assert.equal(x.code, 303); assert.equal(x.h.location, y.h.location); assert.match((await page('/kassa/' + s, mine)).t, /Du har redan börjat betala/);
+  assert.equal((await press({ cookie: '' })).code, 409); assert.equal((await page('/kassa/' + s, { cookie: '' })).code, 303); assert.equal((await press(mine)).h.location, x.h.location);
+  const o = (await api('orders')).j[0]; assert.equal(o.status, 'Väntar på betalning'); assert.ok(o.expires > Date.now() / 1000 && !('browser' in o)); assert.equal((await api('orders/' + o.id, 'PUT', { status: 'Avbruten' })).j.status, 'Avbruten'); assert.equal((await product(s)).stock, 1); assert.equal(lastSes().status, 'expired');
+  const b = await product(s); await api('products/' + b.id, 'PUT', { ...b, stock: a.stock });
+});
 test('questions and hidden trap field', async () => { const q = x => page('/fraga', { method: 'POST', body: new URLSearchParams({ namn: 'A', epost: 'a@example.test', meddelande: 'Hej', ...x }).toString() }); const c = (await api('orders')).j.length; await q({ webb: 'spam' }); assert.equal((await api('orders')).j.length, c); assert.equal((await q({})).code, 303); assert.equal((await api('orders')).j.length, c + 1); assert.equal((await q({ epost: 'x' })).code, 400); });
 test('forgotten password', async () => {
   const f = email => api('forgot', 'POST', { email }, { cookie: '' }); const a = await f('ingen@example.test'); await wait(50); assert.equal(outbox().length, 0); const b = await f('AGARE@example.test'); assert.equal(a.t, b.t); assert.equal(a.code, b.code); await wait(80); assert.equal(outbox().length, 1);

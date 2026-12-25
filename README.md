@@ -36,6 +36,10 @@ Edit `app/theme.css` or `app/make_views.py`, then run `python3 app/make_views.py
 
 `app/slab/sale.py` handles sale prices on one, several or all products. The struck-through price is the lowest one from the 30 days before the sale, as Swedish law requires, so price changes are logged. Discount codes live in `app/slab/market.py` and are taken off the sale price.
 
+## Orders that wait for payment
+
+An order keeps the plank off the shelf while the customer pays, for about half an hour. The cookie `kop` lets the same browser find its own unfinished order again. Staff can end one with Avsluta köpet under Beställningar: Stripe decides if it was paid. If the key is dead and an hour has passed since the payment page closed, staff look up the order at Stripe and choose themselves.
+
 ## Statistics
 
 `app/slab/stats.py` calculates and `app/admin/stats.js` shows. Only real, paid orders that are not cancelled count. The page opens on the current month.
