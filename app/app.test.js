@@ -8,6 +8,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { stats, range, valid } from './stats.js';
 
 const D = mkdtempSync(join(tmpdir(), 'slab-')), P = 4391, SHOP = `localhost:${P}`, ADM = `admin.localhost:${P}`;
 const KEY = 'rk_live_' + 'pretend0001', TKEY = 'rk_test_' + 'pretend0002';
@@ -187,6 +189,79 @@ test('coming soon: band, one email when it is back', async () => {
   let a = await product('trissa-i-mappa-burl'); a = (await api('products/' + a.id, 'PUT', { ...a, stock: 0, soon: 1, soon_text: 'Snart <tillbaka>' })).j; const l = await page('/bordsplankor'); assert.ok(l.t.includes('class="band">Snart &#60;tillbaka&#62;')); assert.ok(l.t.includes('/produkt/trissa-i-mappa-burl#bevaka')); assert.equal((await page('/kassa/trissa-i-mappa-burl')).code, 303);
   const w = e => post('/bevaka', { produkt: a.id, epost: e }); await w('eva@example.test'); await w('EVA@example.test'); await post('/bevaka', { produkt: (await product('trissa-i-alm')).id, epost: 'eva@example.test' }); assert.deepEqual((await api('waits')).j, { [a.id]: 1 });
   await api('products/' + a.id, 'PUT', { ...a, stock: 1 }); await until(() => mails('eva@example.test').length); await wait(100); assert.equal(mails('eva@example.test').length, 1); assert.match(mails('eva@example.test')[0], /finns igen/); assert.deepEqual((await api('waits')).j, {}); assert.doesNotMatch((await page('/bordsplankor')).t, /class="band"/);
+});
+// ---------- statistics: numbers with known answers ----------
+const NOW = '2026-05-20T10:00:00Z'; let nr = 0;
+const ord = (day, amount, x = {}) => ({ kind: 'order', test: 0, paid: 1, status: 'Hämtad', created: day.length > 10 ? day : day + 'T10:00:00.000Z', amount, product_id: ++nr + 100, product_name: 'P' + nr, wood: 'Ek', category: 'bordsplankor', store: 'Stockholm', email: '', discount: 0, discount_code: '', ...x });
+const prod = (id, x = {}) => ({ id, name: 'Vara ' + id, price: 1000, stock: 1, published: 1, buy_online: 1, created: '', ...x });
+const st = (o = {}, period = '3m', now = NOW) => stats({ orders: [], products: [], waits: [], subscribers: [], ...o }, period, now);
+test('statistics: empty shop', () => {
+  for (const p of ['', '3m', '12m']) { const s = st({}, p); assert.deepEqual([s.any, s.total, s.n, s.net, s.before, s.last, s.typical, s.time, s.share.of, s.repeat.of], [false, 0, 0, 0, null, '', null, null, 0, 0]); assert.equal(s.bars.length, { '': 31, '3m': 13, '12m': 12 }[p]); assert.doesNotMatch(JSON.stringify(s), /NaN|Infinity/); }
+});
+test('statistics: only real, paid, uncancelled orders count, after discount', () => {
+  const s = st({ orders: [ord('2026-05-19', 10000), ord('2026-05-18', 8500, { discount: 1500, discount_code: 'HOST15' }), ord('2026-05-18', 900, { discount: 100, discount_code: 'HEJ-ABCDEFGH' }), ord('2026-05-17', 1800, { discount: 200, discount_code: 'HEJ-ZZZZ2222' }),
+    ord('2026-05-19', 7000, { status: 'Avbruten' }), ord('2026-05-19', 500, { status: 'Avbruten', paid: 0 }), ord('2026-05-19', 3000, { test: 1 }), ord('2026-05-19', 4000, { paid: 0, status: 'Väntar på betalning' }), ord('2026-05-19', null, { kind: 'question', paid: 0 })] });
+  assert.equal(s.total, 21200); assert.equal(s.net, 16960); assert.equal(s.n, 4); assert.deepEqual(s.cancelled, { n: 1, kr: 7000 }); assert.equal(s.bars.reduce((a, b) => a + b.kr, 0), s.total); assert.equal(s.list.length, 4); assert.equal(s.top, null);
+  assert.deepEqual(s.codes, [{ name: 'Välkomstkoder', n: 2, kr: 300 }, { name: 'HOST15', n: 1, kr: 1500 }]); // personal codes are never shown
+});
+test('statistics: months follow Swedish time, winter and summer', () => {
+  const n = (t, period, now) => st({ orders: [ord(t, 100)] }, period, now).n;
+  assert.deepEqual([n('2026-01-31T22:59:59Z', '2026-01'), n('2026-01-31T23:00:00Z', '2026-01'), n('2026-01-31T23:00:00Z', '2026-02')], [1, 0, 1]); // midnight is 23:00 UTC in winter
+  assert.deepEqual([n('2026-04-30T21:59:59Z', '2026-04'), n('2026-04-30T22:00:00Z', '2026-04'), n('2026-04-30T22:00:00Z', '2026-05')], [1, 0, 1]); // and 22:00 UTC in summer
+  assert.deepEqual([n('2025-12-31T23:30:00Z', '2025-12'), n('2025-12-31T23:30:00Z', '2026-01')], [0, 1]);
+  assert.equal(st({}, '', '2026-07-31T21:59:00Z').period, '2026-07'); assert.equal(st({}, '', '2026-07-31T22:00:00Z').period, '2026-08'); // the page itself turns to the new month at midnight in Sweden
+  const mar = st({ orders: [ord('2026-03-28T23:30:00Z', 5), ord('2026-03-29T21:30:00Z', 7), ord('2026-03-29T22:30:00Z', 9)] }, '2026-03').bars; assert.deepEqual([mar.length, mar[28].kr, mar[29].kr], [31, 12, 9]); // the clocks change on 29 March
+});
+test('statistics: the running month is compared with as many days, a finished month with the whole one', () => {
+  const b = (p, today) => { const r = range(p, today); return [r.from, r.to, r.before.from, r.before.to]; };
+  assert.deepEqual(b('2026-05', '2026-05-20'), ['2026-05-01', '2026-05-20', '2026-04-01', '2026-04-20']); assert.deepEqual(b('2026-04', '2026-05-20'), ['2026-04-01', '2026-04-30', '2026-03-01', '2026-03-31']);
+  assert.deepEqual(b('2026-03', '2026-03-31'), ['2026-03-01', '2026-03-31', '2026-02-01', '2026-02-28']); assert.deepEqual(b('2028-03', '2028-03-30').slice(2), ['2028-02-01', '2028-02-29']); assert.deepEqual(b('2026-01', '2026-01-01'), ['2026-01-01', '2026-01-01', '2025-12-01', '2025-12-01']);
+  const o = [ord('2026-05-20', 1), ord('2026-05-01', 20), ord('2026-04-20', 300), ord('2026-04-21', 4000), ord('2026-04-01', 50000), ord('2026-03-31', 600000), ord('2026-02-02', 9)];
+  const may = st({ orders: o }, ''), apr = st({ orders: o }, '2026-04'); assert.deepEqual([may.period, may.total, may.n, may.before.total, may.before.n, may.first], ['2026-05', 21, 2, 50300, 2, '2026-02-02']); assert.deepEqual([apr.total, apr.n, apr.before.total, apr.bars[20].kr], [54300, 3, 600000, 4000]);
+  for (const s of [may, apr, st({ orders: o }, '3m'), st({ orders: o }, '12m')]) assert.equal(s.bars.reduce((a, x) => a + x.kr, 0), s.total); assert.equal(may.bars.length, 31); assert.equal(st({ orders: o.slice(0, 3) }, '').before, null);
+});
+test('statistics: only months that exist can be picked', () => { for (const p of ['2026-05', '2025-12', '3m', '12m']) assert.ok(valid(p, '2026-05-20'), p); for (const p of ['2026-06', '2026-13', '2026-00', '2026-5', '4v', '1999-01', '2026-05-01', 'x']) assert.ok(!valid(p, '2026-05-20'), p); });
+test('statistics: 3 and 12 months', () => {
+  let r = range('3m', '2026-05-20'); assert.deepEqual([r.from, r.before.from, r.before.to, r.buckets.at(-1).from], ['2026-02-19', '2025-11-20', '2026-02-18', '2026-05-14']);
+  r = range('12m', '2026-05-20'); assert.deepEqual([r.from, r.before.from, r.before.to], ['2025-06-01', '2024-06-01', '2025-05-20']); assert.deepEqual(r.buckets[8], { from: '2026-02-01', to: '2026-02-28' }); assert.deepEqual(r.buckets[11], { from: '2026-05-01', to: '2026-05-20' }); assert.equal(range('12m', '2028-02-29').before.to, '2027-02-28');
+  const edge = [ord('2026-02-19', 1), ord('2026-02-18', 20), ord('2025-11-20', 300)]; let s = st({ orders: edge }); assert.equal(s.total, 1); assert.deepEqual(s.before, { from: '2025-11-20', to: '2026-02-18', total: 320, n: 2 });
+  assert.equal(st({ orders: edge.slice(0, 2) }).before, null); s = st({ orders: [ord('2025-09-04', 5)] }); assert.deepEqual([s.any, s.n, s.last], [true, 0, '2025-09-04']);
+});
+test('statistics: best sellers, renamed and deleted products, medians', () => {
+  const d = '2026-05-10', o = [ord(d, 1000, { product_id: 1, product_name: 'Gammalt namn' }), ord(d, 1000, { product_id: 1, product_name: 'Vara 1' }), ord(d, 5000, { product_id: 2, product_name: 'Borttagen före' }), ord('2026-05-12', 5000, { product_id: 2, product_name: 'Borttagen' }), ord(d, 9000, { product_id: 3, wood: '', category: '' }), ord(d, 9000, { product_id: 3, wood: '', category: '' }), ord(d, 9000, { product_id: 3, wood: '', category: '' }), ord(d, 2000, { product_id: 4, wood: 'Alm', category: 'mobler', store: 'Halmstad', status: 'Ny' })];
+  const s = st({ orders: o, products: [prod(1, { created: '2026-05-01T10:00:00Z' }), prod(3, { stock: 0, created: '2026-04-30T10:00:00Z' }), prod(5, { stock: 3, created: '2026-04-20T10:00:00Z' }), prod(6), prod(7, { published: 0, created: d }), prod(8, { buy_online: 0, created: d })] });
+  assert.deepEqual(s.top.wood.rows, [{ name: 'Ek', n: 4, kr: 12000 }, { name: 'Alm', n: 1, kr: 2000 }, { name: 'Okänt', n: 3, kr: 27000 }]); // unknown is never the winner
+  assert.deepEqual(s.top.product.rows, [{ name: 'Vara 3', n: 3, kr: 27000 }, { name: 'Borttagen', n: 2, kr: 10000 }, { name: 'Vara 1', n: 2, kr: 2000 }, { name: 'P' + nr, n: 1, kr: 2000 }]);
+  assert.deepEqual(s.typical, { median: 5000, mean: 5125 }); assert.equal(s.time, 10); // 9, 9, 10, 10, 10
+  assert.deepEqual(s.oldest.map(p => [p.id, p.days]), [[5, 30], [1, 19]]); assert.equal(s.undated, 1); assert.deepEqual(s.share, { sold: 8, of: 13 }); assert.deepEqual(s.todo, { n: 1, stores: [{ name: 'Halmstad', n: 1 }] }); assert.deepEqual(s.stores[1], { name: 'Halmstad', n: 1, kr: 2000 });
+  const many = st({ orders: Array.from({ length: 7 }, (_, i) => ord(d, 100 + i, { wood: 'T' + i })) }).top.wood; assert.deepEqual([many.rows.length, many.rows[0].name, many.rest], [5, 'T6', { n: 2, kr: 201 }]);
+});
+test('statistics: customers, newsletter, waiting list', () => {
+  const e = email => ({ email }), s = st({ orders: [ord('2025-01-10', 1, e('A@example.test')), ord('2026-05-10', 1, e('a@example.test ')), ord('2026-05-10', 1, e('b@example.test')), ord('2026-05-10', 1), ord('2026-05-11', 1), ord('2026-05-11', 1, { ...e('b@example.test'), status: 'Avbruten' })], products: [prod(1), prod(2)], waits: [{ product_id: 1, n: 1 }, { product_id: 2, n: 4 }], subscribers: [{ status: 'active', confirmed: '2026-05-01T10:00:00Z' }, { status: 'active', confirmed: '2025-05-01T10:00:00Z' }, { status: 'left', confirmed: '2026-05-01T10:00:00Z' }, { status: 'pending', confirmed: null }] });
+  assert.deepEqual(s.repeat, { n: 1, of: 2 }); assert.deepEqual(s.news, { active: 2, fresh: 1 }); assert.deepEqual(s.waits.map(w => [w.name, w.n]), [['Vara 2', 4], ['Vara 1', 1]]); assert.doesNotMatch(JSON.stringify(s), /@/);
+});
+test('statistics in the admin app: login, snapshot, deleted order keeps the sale without the customer', async () => {
+  for (const p of ['stats', 'stats/12m']) assert.equal((await api(p, 'GET', undefined, { cookie: '' })).code, 401); assert.equal((await req(SHOP, '/api/stats')).code, 404); for (const p of ['x', '2026-13', '2999-01', '3m;']) assert.equal((await api('stats/' + p)).code, 400, p); assert.equal((await api('stats/2024-02')).j.bars.length, 29);
+  const b = { name: 'Provplanka', category: 'mobler', wood: 'Provträ', size: '1', fit: '', descr: '', price: 5000, price_text: '', price_note: '', buy_online: 1, stock: 3, published: 1, sort: 1, specs: [], images: [], created: '2001-01-01' }, get = async p => (await api('stats' + (p ? '/' + p : ''))).j;
+  const p = (await api('products', 'POST', b)).j, was = await get(''); assert.ok(Date.now() - Date.parse(p.created) < 6e4); assert.equal((await api('products/' + p.id, 'PUT', { ...p, created: '2001-01-01' })).j.created, p.created); assert.ok(!('created' in (await api('templates', 'POST', { name: 'M', from: p.id })).j.at(-1).data));
+  const pay = async () => { assert.equal((await buy(p.slug, 5000, { epost: 'statistik@example.test', namn: 'Hemlig Kund' })).code, 303); const s = lastSes(); s.status = 'complete'; s.payment_status = 'paid'; await page(local(s.success)); return { s, o: (await api('orders')).j.find(o => o.ref === s.client_reference_id) }; };
+  const one = await pay(), two = await pay(); let now = await get(''); assert.equal(now.total, was.total + 10000); assert.equal(now.n, was.n + 2); assert.equal(now.todo.n, was.todo.n + 2);
+  await api('orders/' + two.o.id, 'PUT', { status: 'Avbruten' }); now = await get(''); assert.equal(now.total, was.total + 5000); assert.equal(now.cancelled.n, was.cancelled.n + 1);
+  assert.equal((await api('orders/' + one.o.id, 'DELETE')).code, 400); await api('orders/' + one.o.id, 'PUT', { status: 'Hämtad' }); for (const x of [one, two]) assert.equal((await api('orders/' + x.o.id, 'DELETE')).code, 200);
+  const after = await get(''); assert.deepEqual([after.total, after.n, after.cancelled], [now.total, now.n, now.cancelled]); assert.doesNotMatch(JSON.stringify([after, await get('12m')]), /@|Hemlig|070/);
+  assert.ok(!(await api('orders')).j.some(o => [one.o.id, two.o.id].includes(o.id))); assert.equal((await api('orders/' + one.o.id, 'PUT', { status: 'Ny' })).code, 404); assert.equal((await api('orders/' + one.o.id, 'DELETE')).code, 404); assert.equal((await page(local(one.s.success))).code, 404);
+  const db = new DatabaseSync(join(D, 'shop.db')), row = id => db.prepare('SELECT * FROM orders WHERE id=?').get(id); try {
+    const r = row(one.o.id); assert.deepEqual([r.name, r.phone, r.email, r.message, r.token, r.session, r.hidden, r.wood, r.category, r.amount], ['', '', '', '', '', '', 1, 'Provträ', 'mobler', 5000]);
+    await api('products/' + p.id, 'DELETE'); const q = (await api('products', 'POST', b)).j; assert.ok(q.id > p.id); await api('products/' + q.id, 'DELETE'); assert.equal((await get('')).total, now.total); // a new product never inherits old sales
+    const ask = (await api('orders')).j.find(o => o.kind === 'question'); await api('orders/' + ask.id, 'DELETE'); assert.equal(row(ask.id), undefined); const t = (await api('orders')).j.find(o => o.test); await api('orders/' + t.id, 'PUT', { status: 'Hämtad' }); await api('orders/' + t.id, 'DELETE'); assert.equal(row(t.id), undefined);
+  } finally { db.close(); }
+  assert.match((await req(ADM, '/stats.js')).h['content-type'], /javascript/);
+});
+test('older databases get wood and category on their orders', () => {
+  const E = mkdtempSync(join(tmpdir(), 'slab-')), run = code => execFileSync(process.execPath, ['--input-type=module', '-e', `const { db, all } = await import(${JSON.stringify(import.meta.dirname + '/db.js')}); ${code}`], { env: { ...process.env, DATA_DIR: E } }).toString().trim(); try {
+    run("for (const [t, c] of [['orders', 'wood'], ['orders', 'category'], ['orders', 'hidden'], ['products', 'created']]) db.exec(`ALTER TABLE ${t} DROP COLUMN ${c}`); for (const [r, id] of [['a', 1], ['b', 999]]) db.exec(`INSERT INTO orders(ref,kind,created,product_id,name,email,status) VALUES('${r}','order','2026-01-01',${id},'x','x','Ny')`);");
+    const read = "console.log(JSON.stringify([all('SELECT wood,category,hidden FROM orders ORDER BY ref'), all(\"SELECT COUNT(*) n FROM products WHERE created<>''\")]))", want = '[[{"wood":"Ek","category":"bordsplankor","hidden":0},{"wood":"","category":"","hidden":0}],[{"n":0}]]'; assert.equal(run(read), want); assert.equal(run("db.exec(\"UPDATE products SET wood='Alm' WHERE id=1\"); " + read), want); assert.equal(run(read), want);
+  } finally { rmSync(E, { recursive: true }); }
 });
 test('on a real domain setup needs the private link, and links expire', () => {
   const E = mkdtempSync(join(tmpdir(), 'slab-')); try {
