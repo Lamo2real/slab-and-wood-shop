@@ -6,6 +6,7 @@ import { mailReady, sendMail } from './mail.js';
 import { status, connect, disconnect, StripeError, put, SHOP_URL, ticket, sweep, ADMIN_URL, LOCAL } from './stripe.js';
 import { Bad, str, int, pics, mailOk } from './check.js';
 import { manage, pump } from './market.js';
+import { valid, report } from './stats.js';
 import { all, get, run, tx, insert, hash, verify, sha, DATA } from './db.js';
 
 const DAY = 864e5, tries = new Map(), DUMMY = hash('x');
@@ -107,8 +108,8 @@ async function route(req, path, b, secure) {
     if (m === 'DELETE') { if (id === me.id) throw new Bad('Du kan inte ta bort ditt eget konto'); run('DELETE FROM users WHERE id=?', id); return {}; }
   }
   if (t === 'orders') {
-    if (m === 'GET') { await sweep().catch(() => {}); return { body: all('SELECT id,ref,kind,created,product_name,amount,store,pay,name,phone,email,message,status,test,paid,discount,discount_code FROM orders ORDER BY id DESC LIMIT 500') }; }
-    const o = get('SELECT * FROM orders WHERE id=?', id); if (!o) throw new Bad('Finns inte längre', 404);
+    if (m === 'GET') { await sweep().catch(() => {}); return { body: all('SELECT id,ref,kind,created,product_name,amount,store,pay,name,phone,email,message,status,test,paid,discount,discount_code FROM orders WHERE hidden=0 ORDER BY id DESC LIMIT 500') }; }
+    const o = get('SELECT * FROM orders WHERE id=? AND hidden=0', id); if (!o) throw new Bad('Finns inte längre', 404);
     if (o.status === 'Väntar på betalning') throw new Bad('Kunden betalar just nu. Vänta tills betalningen är klar.');
     if (m === 'PUT') tx(() => {
       const S = o.kind === 'order' ? ['Ny', 'Klar att hämta', 'Hämtad', 'Avbruten'] : ['Ny', 'Besvarad']; if (!S.includes(b.status)) throw new Bad('Ogiltig status');
@@ -119,16 +120,21 @@ async function route(req, path, b, secure) {
       }
       run('UPDATE orders SET status=? WHERE id=?', b.status, id);
     });
-    if (m === 'DELETE') { if (o.kind === 'order' && !['Hämtad', 'Avbruten'].includes(o.status)) throw new Bad('Avsluta eller avbryt beställningen först'); run('DELETE FROM orders WHERE id=?', id); }
+    if (m === 'DELETE') { if (o.kind === 'order' && !['Hämtad', 'Avbruten'].includes(o.status)) throw new Bad('Avsluta eller avbryt beställningen först'); 
+      if (o.kind === 'order' && o.paid && !o.test) run("UPDATE orders SET name='',phone='',email='',message='',token='',session='',hidden=1 WHERE id=?", id); // the sale stays in the statistics, the customer does not
+      else run('DELETE FROM orders WHERE id=?', id);
+    }
     return {};
   }
+  if (t === 'stats' && m === 'GET') { if (idS && !valid(idS)) throw new Bad('Välj en månad eller period'); return { body: report(all, idS) }; }
   const extra = await manage(m, path.split('/'), b, me); if (extra) return extra;
   if (!Object.hasOwn(T, t)) throw new Bad('Finns inte', 404);
   if (m === 'GET') return { body: all(`SELECT * FROM ${t} ORDER BY ${t === 'products' ? 'sort,id' : t === 'posts' ? 'date DESC,id DESC' : 'id'}`).map(out) };
   if (m === 'POST') {
     if (t === 'stores') throw new Bad('Nya butiker läggs till av utvecklaren');
     const r = T[t](b);
-    if (t === 'products') { const base = slugify(r.name); r.slug = base; for (let i = 2; get('SELECT 1 FROM products WHERE slug=?', r.slug); i++) r.slug = base + '-' + i; }
+    if (t === 'products') { const base = slugify(r.name); r.slug = base; for (let i = 2; get('SELECT 1 FROM products WHERE slug=?', r.slug); i++) r.slug = base + '-' + i;
+      r.created = new Date().toISOString(); r.id = get('SELECT MAX((SELECT COALESCE(MAX(id),0) FROM products),(SELECT COALESCE(MAX(product_id),0) FROM orders))+1 n').n; } // never reuses the number of a deleted product that has orders
     return { body: out(get(`SELECT * FROM ${t} WHERE id=?`, insert(t, r))) };
   }
   if (!get(`SELECT 1 FROM ${t} WHERE id=?`, id)) throw new Bad('Finns inte längre', 404);
