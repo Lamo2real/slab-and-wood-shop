@@ -366,6 +366,11 @@ def _attempt(fn, **about) -> str:
         return "failed"
 
 
+def _closed(x) -> bool:
+    """Every link would lead to a closed shop, so the queue waits."""
+    return bool((x.store.get("SETTING", "stripe") or {}).get("closed"))
+
+
 class _Run:
     """What one run of the queue may still do."""
 
@@ -380,13 +385,15 @@ class _Run:
         if not self.first and self.gap:
             time.sleep(self.gap)
         self.first = False
+        if _closed(self.x):     # closed while the run was going
+            return False
         return time.monotonic() < self.until and self.x.left() > RESERVE
 
 
 def pump(x, until: float) -> None:
     if not mail.ready(x) and not x.cfg.local:
         return
-    if (x.store.get("SETTING", "stripe") or {}).get("closed"):     # every link would lead to a closed shop: it waits
+    if _closed(x):
         return
     owner = secrets.token_hex(8)
     if not x.store.lease("pump", owner, 100_000):

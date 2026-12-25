@@ -98,9 +98,13 @@ def _send(x, j: dict) -> None:
     except Exception as e:              # nothing was sent: the send function itself only raises MailError
         again = True
         log("ERROR", "mail_failed", kind=j["kind"], error=type(e).__name__)
-    if again and j["tries"] + 1 < 3:
+    # A mail about an order or a question may not get lost, so it is tried for as long as its row is kept, more and more seldom.
+    tries, order = j["tries"] + 1, "order" in j
+    if again and (tries < 3 or order and x.now() - j["created"] < 14 * 24 * 60 * MINUTE):
+        if tries == 3:
+            log("ERROR", "mail_late", kind=j["kind"])
         x.store.write(update("JOB", sk, "SET #state = :new, #tries = :tries, #next = :next", new="new",
-                             tries=j["tries"] + 1, next=x.now() + MINUTE))
+                             tries=tries, next=x.now() + (min(2 ** tries, 60) if order else 1) * MINUTE))
         return
     if again:
         log("ERROR", "mail_given_up", kind=j["kind"])

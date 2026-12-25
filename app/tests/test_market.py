@@ -459,6 +459,22 @@ class Waits(Case):
         self.pump()
         self.assertEqual((sorted(self.to()), self.x.store.query("WAIT")), (["a@example.test", "eva@example.test"], []))
 
+    def test_closing_the_shop_stops_a_run_that_is_going(self):
+        p = self.product(stock=0, soon=1)
+        for n in ("eva", "ida"):
+            market.wait_for(self.x, p["id"], n + "@example.test")
+        self.product(stock=1)
+        self.join("a", "b")
+        i = self.campaign()
+        shop = lambda n: self.x.store.write(update("SETTING", "stripe", "SET #closed = :n", n=n))  # noqa: E731
+        self.answer = {n + "@example.test": lambda: shop(1) for n in ("eva", "ida", "a", "b")}
+        for sent, waits, state in ((1, 1, "Skickas"), (2, 0, "Skickas"), (3, 0, "Skickas"), (4, 0, "Skickad")):    # one mail, then closed
+            shop(0)
+            self.pump()
+            self.pump()
+            self.assertEqual((len(self.box), len(self.x.store.query("WAIT")), self.state(i)[0]), (sent, waits, state))
+        self.assertEqual(sorted(self.to()), [n + "@example.test" for n in ("a", "b", "eva", "ida")])
+
     def test_a_deleted_product(self):
         a = self.product(stock=0, soon=1)
         market.wait_for(self.x, a["id"], "eva@example.test")

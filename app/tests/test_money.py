@@ -21,7 +21,7 @@ from unittest import mock
 from urllib.parse import parse_qsl
 
 from dev.boot import boot, fresh
-from slab import jobs, js, market, orders, shop, stripe
+from slab import jobs, js, mail, market, orders, shop, stripe
 from slab.check import Bad
 from slab.orders import CANCELLED, WAITING
 from slab.store import Busy, delete, job, key, put, update
@@ -334,6 +334,39 @@ class Money(unittest.TestCase):
         mail, = self.outbox()
         self.assertTrue(mail.startswith("Till: test@localhost\nÄmne: Ny fråga från en kund\n"))
         self.assertNotIn("Hemligt", mail)
+
+    def test_order_mails_survive_a_long_mail_failure(self):
+        self.live()
+        with mock.patch.object(self.x, "kick"):
+            o = self.paid()
+        real, tried, now, late = mail.send, [], self.x.now(), []
+
+        def down(x, to, *a, **k):
+            tried.append(to)
+            if len(tried) <= 10:        # five times for each of the two mails
+                raise mail.MailError("Mejlservern svarade 535")
+            real(x, to, *a, **k)
+        with mock.patch.object(mail, "send", down), mock.patch.object(jobs, "log", lambda level, event, **k: late.append((level, event))):
+            for minutes in (0, 1, 2, 6, 14, 30, 61, 62, 63, 200):
+                t = now + minutes * 60_000 + 5000
+                jobs.send_mails(replace(self.ctx(), now=lambda t=t: t), time.monotonic() + 50)
+        self.assertEqual((len(tried), len(self.outbox()), self.x.store.query("JOB")), (12, 2, []))
+        self.assertTrue(any(o["ref"] in t for t in self.outbox()))
+        self.assertEqual([e for e in late if e[0] == "ERROR"], [("ERROR", "mail_late")] * 2)
+
+    def test_an_order_mail_ends_after_14_days_and_never_goes_twice(self):
+        x = replace(self.ctx(), kick=lambda: None)
+        for error, days, left in ((mail.MailError("nej"), 13, 1), (mail.MailError("nej"), 15, 0),
+                                  (mail.MailError("Mejlservern svarar inte", True), 0, 0)):
+            x.store.write(job(x.now() - days * 86_400_000, "order_shop", 14, order=1))
+            j, = x.store.query("JOB")
+            with mock.patch.object(market, "send_job", side_effect=error):
+                jobs._send(x, {**j, "tries": 400 if days else 0})
+            rows = x.store.query("JOB")
+            self.assertEqual(len(rows), left, (error, days))
+            for r in rows:
+                self.assertEqual(r["next"] // 60_000 - x.now() // 60_000, 60)
+                x.store.write(delete("JOB", r["id"]))
 
     def test_release_gives_back_once(self):
         self.live()
