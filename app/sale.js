@@ -13,9 +13,9 @@ const cut = (price, s) => s.kind === 'price' ? s.value : price - (s.kind === 'pe
 const running = () => { const t = today(); return all('SELECT * FROM sales WHERE active=1 AND starts<=? AND (ends IS NULL OR ends>=?)', t, t).map(s => ({ ...s, products: JSON.parse(s.products) })); };
 // What a product costs right now. When several sales cover it, the customer gets the lowest price.
 export function cost(p, S = running()) {
-  let price = p.price, ends = null, id = null;
-  if (p.id && p.buy_online && p.price > 0) for (const s of S) if (s.everything || s.products.includes(p.id)) { const n = cut(p.price, s); if (n >= MIN && n < price) { price = n; ends = s.ends; id = s.id; } }
-  return { price, off: p.price - price, ends, id };
+  let price = p.price, ends = null, id = null, covers = 0; // covers: how many products the sale is on, 0 = all
+  if (p.id && p.buy_online && p.price > 0) for (const s of S) if (s.everything || s.products.includes(p.id)) { const n = cut(p.price, s); if (n >= MIN && n < price) { price = n; ends = s.ends; id = s.id; covers = s.everything ? 0 : s.products.length; } }
+  return { price, off: p.price - price, ends, id, covers };
 }
 // What the customer is shown. The struck-through price must be the lowest one from the 30 days before the sale (7 a § prisinformationslagen),
 // normally the ordinary price. If the product has already been that cheap, only the new price is shown.
@@ -42,14 +42,21 @@ export function lowest(id) {
 // ---------- admin ----------
 function sale(b) {
   const everything = b.everything ? 1 : 0, ids = everything ? [] : [...new Set((Array.isArray(b.products) ? b.products : []).map(Number))];
-  const P = ids.map(id => get('SELECT id,name,price,buy_online FROM products WHERE id=?', id)).filter(p => p && p.buy_online && p.price > 0);
-  if (!everything && !P.length) throw new Bad('Välj minst en produkt');
+  const on = b.active ? 1 : 0, sold = p => p && p.buy_online && p.price > 0, found = ids.map(id => get('SELECT id,name,price,buy_online FROM products WHERE id=?', id)).filter(Boolean);
+  const P = on ? found.filter(sold) : found; // a sale that is off can always be saved, whatever has happened to its products
+  if (on && !everything && !P.length) throw new Bad('Välj minst en produkt');
+  if (b.kind === 'percent' && Number(b.value) > 90) throw new Bad('Rabatten kan vara högst 90 %');
   const kind = ['amount', 'price'].includes(b.kind) ? b.kind : 'percent', value = int(b.value, kind === 'price' ? 'Reapriset' : 'Rabatten', kind === 'percent' ? 90 : 1e7);
   if (value < 1) throw new Bad(kind === 'price' ? 'Skriv det nya priset' : 'Välj hur stor rabatten är');
-  if (kind === 'price' && (everything || P.length !== 1)) throw new Bad('Ett nytt pris kan bara gälla en produkt. Välj procent eller kronor för flera.');
-  for (const p of P) { const n = cut(p.price, { kind, value }); if (n >= p.price) throw new Bad(`Reapriset måste vara lägre än ${p.price.toLocaleString('sv-SE')} kr`); if (n < MIN) throw new Bad(`Rabatten är för stor för ${p.name}`); }
-  const starts = b.starts ? day(b.starts, 'Startdatum') : today(), ends = b.ends ? day(b.ends, 'Slutdatum') : null; if (ends && ends < starts) throw new Bad('Slutdatum måste vara efter startdatum');
-  return { everything, products: JSON.stringify(P.map(p => p.id)), kind, value, starts, ends, active: b.active ? 1 : 0 };
+  if (kind === 'price' && (everything || on && P.length !== 1)) throw new Bad('Ett nytt pris kan bara gälla en produkt. Välj procent eller kronor för flera.');
+  if (on) for (const p of P) { const n = cut(p.price, { kind, value }); if (n >= p.price) throw new Bad(`Reapriset måste vara lägre än ${p.price.toLocaleString('sv-SE')} kr`); if (n < MIN) throw new Bad(`Rabatten är för stor för ${p.name}`); }
+  if (on && everything && !all('SELECT price FROM products WHERE buy_online=1 AND price>0').some(p => cut(p.price, { kind, value }) >= MIN)) throw new Bad('Rabatten är för stor, inget pris sänks');
+  const starts = b.starts ? day(b.starts, 'Startdatum') : today(), ends = b.ends ? day(b.ends, 'Slutdatum') : null; if (ends && ends < starts) throw new Bad('Slutdatum måste vara efter startdatum'); if (on && ends && ends < today()) throw new Bad('Slutdatum har redan passerat');
+  return { everything, products: JSON.stringify(P.map(p => p.id)), kind, value, starts, ends, active: on };
+}
+// SQLite can give a new product the id of a deleted one, so a deleted product must leave every sale.
+export function removeProduct(id) {
+  tx(() => { run('DELETE FROM products WHERE id=?', id); for (const s of all('SELECT id,products FROM sales WHERE everything=0')) { const L = JSON.parse(s.products), left = L.filter(x => x !== id); if (left.length === L.length) continue; if (left.length) run('UPDATE sales SET products=?,version=version+1 WHERE id=?', JSON.stringify(left), s.id); else run('DELETE FROM sales WHERE id=?', s.id); } });
 }
 export function manageSales(m, id, b) {
   if (m === 'GET') return all('SELECT * FROM sales ORDER BY id DESC').map(s => ({ ...s, products: JSON.parse(s.products) }));

@@ -5,7 +5,7 @@ import { Bad, str, int, pics, mailOk } from './check.js';
 import { LOCAL, SHOP_URL, put, sign, checkSign } from './stripe.js';
 import { mailReady, sendMail } from './mail.js';
 import { render, worth, svDate } from './email.js';
-import { today, day, cost, offer } from './sale.js';
+import { today, day, cost, fresh, offer } from './sale.js';
 
 const now = () => new Date().toISOString(), DAY = 864e5, kr = n => n.toLocaleString('sv-SE').replace(/\s/g, '\u00a0') + '\u00a0kr';
 const DEF = { welcome_on: '1', welcome_kind: 'percent', welcome_value: '10', mail_daily: '400' };
@@ -101,7 +101,7 @@ async function one() {
   const s = get("SELECT * FROM subscribers s WHERE status='active' AND confirmed<=? AND NOT EXISTS(SELECT 1 FROM sends x WHERE x.campaign_id=? AND x.subscriber_id=s.id) ORDER BY id LIMIT 1", c.started, c.id);
   if (!s) { run("UPDATE campaigns SET status='Skickad',error='' WHERE id=? AND status='Skickas'", c.id); return true; }
   run("INSERT INTO sends VALUES(?,?,'sending')", c.id, s.id); // noted first, so nobody gets the same email twice
-  try { const r = letter(c, s); await sendMail(s.email, c.subject, r.text, { html: r.html, headers: oneClick(s) }); run("UPDATE sends SET status='sent' WHERE campaign_id=? AND subscriber_id=?", c.id, s.id); insert('maillog', { at: Date.now() }); misses = 0; }
+  try { fresh(); const r = letter(c, s); await sendMail(s.email, c.subject, r.text, { html: r.html, headers: oneClick(s) }); run("UPDATE sends SET status='sent' WHERE campaign_id=? AND subscriber_id=?", c.id, s.id); insert('maillog', { at: Date.now() }); misses = 0; }
   catch (e) { log(e); run("UPDATE sends SET status='failed' WHERE campaign_id=? AND subscriber_id=?", c.id, s.id); if (++misses >= 5) return stop('Mejlservern tar inte emot. Kontrollera e-postinställningarna och fortsätt sedan.'); }
   return true;
 }

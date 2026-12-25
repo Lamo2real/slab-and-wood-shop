@@ -6,7 +6,7 @@ import { mailReady, sendMail } from './mail.js';
 import { status, connect, disconnect, StripeError, put, SHOP_URL, ticket, sweep, ADMIN_URL, LOCAL } from './stripe.js';
 import { Bad, str, int, pics, mailOk } from './check.js';
 import { manage, pump } from './market.js';
-import { fresh as freshPrices, offer, track, manageSales } from './sale.js';
+import { fresh as freshPrices, offer, track, manageSales, removeProduct } from './sale.js';
 import { all, get, run, tx, insert, hash, verify, sha, DATA } from './db.js';
 
 const DAY = 864e5, tries = new Map(), DUMMY = hash('x');
@@ -141,6 +141,6 @@ async function route(req, path, b, secure) {
     if (t === 'products') { track(); pump(); }
     return { body: out(get(`SELECT * FROM ${t} WHERE id=?`, id)) };
   }
-  if (m === 'DELETE' && t !== 'stores') { run(`DELETE FROM ${t} WHERE id=?`, id); return {}; }
+  if (m === 'DELETE' && t !== 'stores') { if (t === 'products') removeProduct(id); else run(`DELETE FROM ${t} WHERE id=?`, id); return {}; }
   throw new Bad('Går inte', 405);
 }
