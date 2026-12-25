@@ -2,6 +2,7 @@
 import json
 import re
 import secrets
+import unicodedata
 
 from slab import js, mail, market, orders, sale, stats, store, stripe, vault
 from slab.check import Bad, mail_ok, pics, text, whole
@@ -106,18 +107,37 @@ def _username(v) -> str:
 
 def _login(name: str) -> str:
     """User names and email addresses share one space, so each can belong to one account only."""
+    return "LOGIN#" + unicodedata.normalize("NFC", name).lower()
+
+
+def _old_login(name: str) -> str:
+    """The key of accounts from before capital Å, Ä and Ö were made small. New accounts never get it."""
     return "LOGIN#" + js.ascii_lower(name)
 
 
+def _owner_id(x, name: str) -> int | None:
+    """The account a name or address belongs to. The old key goes first, so an older account is never hidden by another."""
+    at = x.store.get(_old_login(name)) or x.store.get(_login(name))
+    if at or name.isascii():
+        return at and at["id"]
+    return next((u["id"] for u in x.store.query("USER") if _login(name) in (_login(u.get("username") or ""), _login(u.get("email") or ""))), None)
+
+
+def _logins(x, id: int, *names: str) -> list:
+    """Deletes the account's own keys, old and new."""
+    keys = {f(n) for n in names if n for f in (_login, _old_login)}
+    return [store.delete(k, "-") for k in sorted(keys) if (x.store.get(k) or {}).get("id") == id]
+
+
 def _find(x, name: str) -> dict | None:
-    at = x.store.get(_login(name)) if name else None
-    return at and x.store.get("USER", key(at["id"]))
+    id = _owner_id(x, name) if name else None
+    return id and x.store.get("USER", key(id))
 
 
 def _free(x, username: str, email: str, id: int = 0) -> None:
     for name, message in ((username, "Användarnamnet är upptaget"), (email, "E-postadressen används redan")):
-        at = x.store.get(_login(name)) if name else None
-        if at and at["id"] != id:
+        at = _owner_id(x, name) if name else None
+        if at and at != id:
             raise Bad(message)
 
 
@@ -324,8 +344,7 @@ def _new_email(x, u: dict, b: dict) -> ApiResult:
                             email=email, none="", epoch=now["epoch"], old=now["email"], sha=now["link_sha"]), *_drop_link(now)]
         if _login(email) != _login(now["email"]):
             ops.append(store.put(_login(email), "-", {"id": u["id"]}))
-            if now["email"]:
-                ops.append(store.delete(_login(now["email"]), "-"))
+            ops += _logins(x, u["id"], now["email"])
         return ops, None
     x.store.tx(fn)
     return ApiResult()
@@ -389,7 +408,7 @@ def _users(x, m: str, asked: bool, id: int, b: dict, me: dict) -> ApiResult | No
             # The check stops two people from deleting each other at the same moment, which would leave no account.
             return [store.check("USER", key(me["id"]), "attribute_exists(#pk)"),
                     store.delete("USER", key(id), "#email = :email AND #link_sha = :sha", email=u["email"], sha=u["link_sha"]),
-                    *(store.delete(_login(n), "-") for n in (u["username"], u["email"]) if n), *_drop_link(u)], None
+                    *_logins(x, id, u["username"], u["email"]), *_drop_link(u)], None
         x.store.tx(fn)
         return ApiResult()
     return None

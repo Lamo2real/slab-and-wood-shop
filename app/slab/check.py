@@ -1,6 +1,7 @@
 """Shared input checks. The texts are shown to people."""
 from __future__ import annotations
 
+import math
 import re
 
 from slab.js import WS, dumps, length, num, string, trim
@@ -8,6 +9,7 @@ from slab.js import WS, dumps, length, num, string, trim
 _PIC = re.compile(r"/(img|uploads)/[A-Za-z0-9_-]+\.(jpg|png|webp)")
 _PART = f"[^{WS}@<>\",;:]+"
 _MAIL = re.compile(rf"{_PART}@{_PART}\.{_PART}")
+_GROUPS = re.compile(rf"[1-9][0-9]{{0,2}}(?:[.{WS}][0-9]{{3}})+")  # 12.000 and 12 000 both mean twelve thousand
 
 
 class Bad(Exception):
@@ -28,7 +30,9 @@ def text(v, name: str, max: int, need: bool = False) -> str:
 
 
 def whole(v, name: str, max: int = 10**8) -> int:
-    n = num(v)
+    s = trim(v) if isinstance(v, str) else ""
+    # Any other point is refused: 12.00 may be a slip for 12.000, and a price is never guessed low.
+    n = num(re.sub(f"[.{WS}]", "", s)) if _GROUPS.fullmatch(s) else math.nan if "." in s else num(v)
     if v is None or v == "" or not 0 <= n <= max or n != int(n):  # NaN fails the comparison
         raise Bad(f"{name} måste vara ett heltal, 0 eller mer")
     return int(n)

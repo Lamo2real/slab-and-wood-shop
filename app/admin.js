@@ -34,7 +34,9 @@ const pw = p => { if (typeof p !== 'string' || p.length < 10 || p.length > 200) 
 // First start: nobody has an account. On a real domain the one-time link in setup-link.txt is needed, so a stranger can't claim the shop.
 const SETUP = join(DATA, 'setup-link.txt'), fresh = () => !get('SELECT 1 FROM users');
 if (fresh() && !LOCAL) { const c = randomBytes(24).toString('base64url'); put('setup_code', sha(c)); writeFileSync(SETUP, `${ADMIN_URL}/#/start/${c}\n`, { mode: 0o600 }); console.log('Öppna länken i ' + SETUP + ' för att skapa första kontot'); }
-const free = (username, email, id = 0) => { if (username && get('SELECT 1 FROM users WHERE username IN (?,?) AND id<>?', username, email, id)) throw new Bad('Användarnamnet är upptaget'); if (get('SELECT 1 FROM users WHERE (lower(email)=? OR username=?) AND id<>?', email, email, id)) throw new Bad('E-postadressen används redan'); };
+// SQLite only knows A to Z as capital and small, so names with Å, Ä and Ö are compared here.
+const low = s => s.normalize('NFC').toLowerCase(), named = name => all('SELECT * FROM users').find(u => [u.username, u.email].some(n => low(n) === low(name)));
+const free = (username, email, id = 0) => { if (username && (get('SELECT 1 FROM users WHERE username IN (?,?) AND id<>?', username, email, id) || named(username))) throw new Bad('Användarnamnet är upptaget'); if (get('SELECT 1 FROM users WHERE (lower(email)=? OR username=?) AND id<>?', email, email, id)) throw new Bad('E-postadressen används redan'); };
 const uname = v => { const s = str(v, 'Användarnamnet', 60, 1); if (s.includes('@')) throw new Bad('Användarnamnet får inte innehålla @'); return s; };
 // Only a fingerprint of the link is stored. A new link replaces older ones, and it works once.
 const link = (id, ms) => { const t = randomBytes(32).toString('base64url'); tx(() => { run('DELETE FROM links WHERE user_id=? OR expires<?', id, Date.now()); insert('links', { token: sha(t), user_id: id, expires: Date.now() + ms }); }); return `${ADMIN_URL}/#/losenord/${t}`; };
@@ -68,7 +70,7 @@ async function route(req, path, b, secure) {
     tx(() => { run('UPDATE users SET pass=? WHERE id=?', p, u.id); run('DELETE FROM links WHERE user_id=?', u.id); run('DELETE FROM sessions WHERE user_id=?', u.id); }); tries.delete('u' + u.id); return enter(u);
   }
   if (path === 'login' && m === 'POST') {
-    const name = String(b.username ?? '').trim().slice(0, 200), u = get("SELECT * FROM users WHERE username=? OR (email<>'' AND lower(email)=lower(?))", name, name), key = u ? 'u' + u.id : 'n' + name.toLowerCase(), now = Date.now(); let t = tries.get(key);
+    const name = String(b.username ?? '').trim().slice(0, 200), u = get("SELECT * FROM users WHERE username=? OR (email<>'' AND lower(email)=lower(?))", name, name) || (name ? named(name) : undefined), key = u ? 'u' + u.id : 'n' + name.toLowerCase(), now = Date.now(); let t = tries.get(key);
     if (t && now > t.until) { tries.delete(key); t = null; }
     if (t?.n >= 5) throw new Bad('För många försök. Vänta 15 minuter.', 429);
     const ok = verify(String(b.password ?? '').slice(0, 200), u?.pass || DUMMY) && u;

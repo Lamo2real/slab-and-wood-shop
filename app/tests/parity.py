@@ -320,18 +320,18 @@ def content(r):
     for p in ("finns-inte", "constructor", "", "stats/x", "stats/2026-13", "stats/2999-01", "stats/3m;", "products/1", "campaigns/99", "upload"): r.api(p)
     for m, p in (("PATCH", "products/1"), ("PATCH", "sales/1"), ("DELETE", "stores/1"), ("POST", "stores"), ("PUT", "products/999"), ("DELETE", "products/x"), ("PUT", "orders/9"), ("DELETE", "sales/9"), ("PUT", "discounts/9"), ("POST", "campaigns/9/send"), ("PATCH", "users/1"), ("POST", "stats"), ("PATCH", "discounts/1"), ("POST", "me")): r.api(p, m, {})
     # Products: every check, and numbers written the way JavaScript reads them
-    for x in ({"price": -1}, {"price": "1,5"}, {"price": ""}, {"price": 1.5}, {"price": 1e9}, {"stock": ""}, {"stock": None}, {"stock": 100001}, {"sort": "x"}, {"name": ""}, {"name": " \t"}, {"name": "x" * 121}, {"category": "x"}, {"category": None}, {"wood": "x" * 61}, {"soon_text": "x" * 27},
+    for x in ({"price": -1}, {"price": "1,5"}, {"price": ""}, {"price": 1.5}, {"price": "12.00"}, {"price": "12 00"}, {"price": "1.5e3"}, {"price": 1e9}, {"stock": ""}, {"stock": None}, {"stock": 100001}, {"sort": "x"}, {"name": ""}, {"name": " \t"}, {"name": "x" * 121}, {"category": "x"}, {"category": None}, {"wood": "x" * 61}, {"soon_text": "x" * 27},
               {"descr": "x" * 3001}, {"images": ["https://evil.example/a.jpg"]}, {"images": "x"}, {"images": ["/img/a.jpg\n"]}, {"images": ["/img/å.jpg"]}, {"images": ["/img/a.jpg"] * 13}, {"specs": "x"}, {"specs": [{}]}, {"specs": [{"l": "a"}]}, {"specs": [{"l": "a", "v": "b"}] * 21}):
         r.api("products", "POST", PLANK | x, note=str(x)[:40])
     r.api("products", "POST", PLANK, note="ok"); r.api("products", "POST", PLANK, note="same name")
     r.api("products", "POST", {**PLANK, "name": "Å" * 70 + " É!", "price": " 0x10 ", "stock": "1e1", "sort": True, "buy_online": "0", "published": [], "soon": 1, "wood": 12, "size": None, "fit": True, "images": [], "specs": [{"l": 5, "v": 1.0}], "extra": 1}, note="odd types")
     r.api("products", "POST", {"name": "!!!", "category": "mobler", "price": None, "price_text": "Från <5>", "stock": 0, "specs": [], "images": []}, note="few fields"); r.api("products")
     r.get("/bordsplankor"); r.get("/mobler"); r.get("/produkt/ek-script-alert-1-script-aao-o"); r.get("/produkt/produkt")
-    edit(r, "ek-script-alert-1-script-aao-o", price=6100); r.api("products/14", "PUT", {**PLANK, "version": 1}, note="old version"); r.api("products/14", "PUT", PLANK, note="no version")
+    edit(r, "ek-script-alert-1-script-aao-o", price=6100); edit(r, "ek-script-alert-1-script-aao-o", price="6.100"); edit(r, "ek-script-alert-1-script-aao-o", price="6\u00a0100"); r.api("products/14", "PUT", {**PLANK, "version": 1}, note="old version"); r.api("products/14", "PUT", PLANK, note="no version")
     r.get("/produkt/ek-script-alert-1-script-aao-o"); edit(r, "ek-script-alert-1-script-aao-o", published=0); r.get("/produkt/ek-script-alert-1-script-aao-o"); r.get("/kontakt?produkt=14")
     # Prices, shops, news, notices
     P = {"species": "Ask", "label": "Ny <rad>", "dim": "", "amount": 1234567, "unit": "kr st"}
-    for x in ({"species": ""}, {"label": "x" * 161}, {"unit": "x"}, {"amount": "a"}, {"amount": True}, {"amount": [7]}, {"amount": {}}, {"amount": None, "species": "Örtfläta"}, {"species": "Zebrano"}): r.api("prices", "POST", P | x, note=str(x)[:40])
+    for x in ({"species": ""}, {"label": "x" * 161}, {"unit": "x"}, {"amount": "a"}, {"amount": True}, {"amount": [7]}, {"amount": {}}, {"amount": None, "species": "Örtfläta"}, {"species": "Zebrano"}, {"species": "Zebrano", "unit": "På förfrågan"}): r.api("prices", "POST", P | x, note=str(x)[:40])
     r.api("prices/1", "PUT", lambda s: {**s.api("prices")[0], "amount": 98765}, note="ok"); r.api("prices/1", "PUT", P | {"version": 1}, note="old"); r.api("prices/2", "DELETE"); r.api("prices/2", "DELETE"); r.get("/prislista")
     store = lambda s: {**s.api("stores")[0], "hours": ["07–23", " <b> ", "", "", "", "", ""]}
     r.api("stores/1", "PUT", store, note="ok"); r.api("stores/1", "PUT", store, note="again"); r.api("stores/2", "PUT", {"hours": []}); r.api("stores/2", "PUT", {"name": "", "hours": [""] * 7}); r.get("/butiker")
@@ -339,7 +339,7 @@ def content(r):
     for x in ({"date": "2026-13-01"}, {"date": "x"}, {"date": None}, {"title": ""}, {"body": " "}, {}): r.api("posts", "POST", N | x, note=str(x))
     r.api("posts/6", "PUT", {**N, "title": "Ändrad", "version": "1"}); r.get("/aktuellt")
     r.api("settings", "PUT", {"notice": "Prov <rad>", "site_open": "1", "stripe_key": "x"}); r.api("settings", "PUT", {"notice": "Ny", "special_title": "x" * 101}, note="half"); r.api("settings"); r.get("/", note="notice")
-    r.api("settings", "PUT", {"special_title": "T&T", "special_text": None, "special_rows": "Utan kolon\n\nA: b: c\n :x"}); r.get("/butiker", note="special hours"); r.api("settings", "PUT", {"notice": "", "special_title": ""}); r.get("/butiker", note="no special hours")
+    r.api("settings", "PUT", {"special_title": "T&T", "special_text": None, "special_rows": "Utan kolon\n\nA: b: c\n :x\nJulafton 24/12 10:00–13:00\nLund:10:00"}); r.get("/butiker", note="special hours"); r.api("settings", "PUT", {"notice": "", "special_title": ""}); r.get("/butiker", note="no special hours")
     # Pictures: the content decides, not the name
     for b in (b"<svg onload=alert(1)>", b"", b"RIFF0000WEBX"): r.api("upload", "POST", b, note=repr(b))
     for b in (b"\xff\xd8\xff" + bytes(range(256)), b"\x89PNG\r\n\x1a\n" + b"p" * 9, b"RIFF0000WEBP" + b"w" * 9):
@@ -465,6 +465,8 @@ def people(r):
     r.api("login", "POST", {"username": "butik@example.test", "password": "ett-langt-losen"}, note="old address"); r.api("password", "POST", {"old": "ett-langt-losen", "new": "kort"}, cookie=c); r.api("password", "POST", {"old": "ett-langt-losen", "new": "ett-annat-losen"}, cookie=c); r.api("me", cookie=c, note="keeps this login")
     for i in range(6): r.api("password", "POST", {"old": "fel", "new": "x"}, cookie=c, note="locked")
     r.api("users", "POST", {"username": "Anna", "email": "anna@example.test"}); r.api("users", note="sorted"); r.api("users/2", "POST", {}, note="new link"); r.api("users/99", "POST", {}); r.api("users/2", "DELETE"); r.api("me", cookie=c, note="deleted"); r.api("users/1", "DELETE"); r.api("users")
+    r.api("users", "POST", {"username": "Åsa", "email": "asa@example.test"}, keep=lambda s, a: s.v.update(url=a.j.get("url", ""))); r.api("reset", "POST", lambda s: {"token": tk(s), "password": "ett-langt-losen"}, note="Åsa")
+    r.api("users", "POST", {"username": "åsa", "email": "asb@example.test"}, note="same name"); r.api("login", "POST", {"username": "åsa", "password": "ett-langt-losen"}, note="small letter")
 
 def the_end(r):                                              # deletes last: Node gives a deleted row's id to the next one, Python never does
     r.api("subscribers/1", "DELETE"); r.api("subscribers"); r.api("discounts"); r.post("/kassa/trissa-i-alm", lambda s: {"pris": 1, "kod": s.v["code"], "anvand": 1}, note="code of a deleted subscriber"); r.api("campaigns/2", "DELETE"); r.api("campaigns/2", "DELETE"); r.api("campaigns")
