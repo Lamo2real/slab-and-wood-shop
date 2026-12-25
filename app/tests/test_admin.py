@@ -135,6 +135,20 @@ class Sessions(Case):
         self.t += 14 * admin.DAY
         self.no(401, "Logga in igen", "me", sid=sid)
 
+    def test_opening_the_app_renews_the_session(self):
+        sid = self.account()
+        self.t += admin.DAY - 1
+        self.assertEqual(self.call("me", sid=sid).cookies, [])
+        for _ in range(4):  # 40 days in all
+            self.t += 10 * admin.DAY
+            self.assertEqual(self.call("me", sid=sid).cookies, [sid + "; HttpOnly; SameSite=Strict; Path=/; Max-Age=1209600"])
+        self.assertEqual(self.x.store.get("SESSION#" + vault.sha(sid[4:]))["expires"], self.t + 14 * admin.DAY)
+        self.ok("logout", {}, sid=sid)
+        self.no(401, "Logga in igen", "me", sid=sid)
+        sid = self.sid(self.login())
+        self.t += 14 * admin.DAY
+        self.no(401, "Logga in igen", "me", sid=sid)
+
     def test_lockout_and_reset_opens_it(self):
         sid = self.account()
         token = self.link("bo", sid)

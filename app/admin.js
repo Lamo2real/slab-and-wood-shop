@@ -76,7 +76,10 @@ async function route(req, path, b, secure) {
     tries.delete(key); return enter(u);
   }
   const me = whoami(req); if (!me) throw new Bad('Logga in igen', 401);
-  if (path === 'me') return { body: me };
+  if (path === 'me') { // who opens the app now and then stays logged in: the 14 days start again, at most once a day
+    const end = Date.now() + 14 * DAY, more = run('UPDATE sessions SET expires=? WHERE token=? AND expires<=?', end, sha(cookie(req)), end - DAY).changes;
+    return { body: me, headers: more ? set(cookie(req), 14 * 86400) : {} };
+  }
   if (path === 'logout' && m === 'POST') { run('DELETE FROM sessions WHERE token=?', sha(cookie(req))); return { headers: set('', 0) }; }
   if (path === 'password' && m === 'POST') {
     checkPw(me, b.old);

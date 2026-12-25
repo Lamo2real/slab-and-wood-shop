@@ -68,7 +68,7 @@ export async function statsPage(id, { h, frame, kr, api, CAT }) {
       pane('Avbokade', s.cancelled.n ? figure(orders(s.cancelled.n), `${kr(s.cancelled.kr)}. Räknas inte i försäljningen.`) : none('Inga avbokade under perioden')));
   }
   function draw(s) {
-    if (!s.any) return body.replaceChildren(h('section.pane.first', {}, text('Inga beställningar än.', '.b'), text('Här ser du försäljningen när den första kommer in.'), h('a.btn', { href: '#/products' }, 'Se dina produkter')));
+    if (!s.any) return body.replaceChildren(h('section.pane.first', {}, text('Inga betalda beställningar än.', '.b'), text('Testordrar räknas inte med. Här ser du försäljningen när den första betalda beställningen kommer in.'), h('a.btn', { href: '#/products' }, 'Se dina produkter')));
     const b = s.before, running = s.period === s.today.slice(0, 7), than = s.period === '12m' ? 'samma tid året innan' : s.period === '3m' ? 'de 3 månaderna innan' : running ? b && (b.from === b.to ? long(b.from) : `${+b.from.slice(8)}\u2060–\u2060${long(b.to).replace(' ', '\u00a0')}`) : 'hela ' + inMonth(step(s.period, -1)), diff = (a, b, f, more, less, same) => a === b ? `${same} som ${than}` : `${f(Math.abs(a - b))} ${a > b ? more : less} än ${than}`;
     const tile = (l, v, ...sub) => h('section.pane.kpi', {}, h('h2', {}, l), h('p.big', {}, v), sub.filter(Boolean).map(t => text(t, '.mut.sm')));
     const btn = h('button.btn.o', { type: 'button', 'aria-expanded': String(open), onclick: () => { open = !open; btn.setAttribute('aria-expanded', String(open)); btn.textContent = label(); more.hidden = !open; } }), label = () => open ? 'Visa mindre' : 'Visa mer statistik', more = extra(s); btn.textContent = label(); more.hidden = !open;
