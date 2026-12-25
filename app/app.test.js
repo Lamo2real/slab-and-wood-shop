@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import './tests/admin_page.test.js'; // the admin app's pages, on a pretend browser
 
 const PY = process.env.PYTHON || 'python3', HERE = import.meta.dirname;
 // Runs Python in the app folder and gives back what it printed.

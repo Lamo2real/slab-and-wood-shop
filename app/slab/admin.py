@@ -178,13 +178,13 @@ def forgot_mail(x, email: str) -> None:
     mail.send(x, u["email"], "Nytt lösenord", f"Hej!\n\nVälj ett nytt lösenord för {u['username']} här:\n{url}\n\nLänken fungerar en gång och gäller i en timme. Har du inte bett om den kan du strunta i mejlet.")
 
 
-def _session(x, req: Request) -> tuple[str, dict] | None:
-    """(fingerprint, account) of a valid session. A changed password raises epoch, which ends older sessions."""
+def _session(x, req: Request) -> tuple[str, dict, int] | None:
+    """(fingerprint, account, end) of a valid session. A changed password raises epoch, which ends older sessions."""
     c = cookie(req, SID)
     sha = c and vault.sha(c)
     s = sha and x.store.get("SESSION#" + sha)
     u = s and s["expires"] > x.now() and x.store.get("USER", key(s["user_id"]))
-    return (sha, u) if u and u["epoch"] == s["epoch"] else None
+    return (sha, u, s["expires"]) if u and u["epoch"] == s["epoch"] else None
 
 
 def whoami(x, req: Request) -> dict | None:
@@ -194,6 +194,14 @@ def whoami(x, req: Request) -> dict | None:
 
 def _set_cookie(x, value: str, age: int) -> list[str]:
     return [f"sid={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={age}{'; Secure' if x.cfg.secure else ''}"]
+
+
+def _stay(x, req: Request, session: str, u: dict, ends: int) -> list[str]:
+    """Who opens the app now and then stays logged in: the 14 days start again, at most once a day."""
+    end = x.now() + 14 * DAY
+    if end - ends < DAY or not x.store.write(store.update("SESSION#" + session, "-", "SET #expires = :end, #ttl = :ttl", "#epoch = :epoch", end=end, ttl=end // 1000, epoch=u["epoch"])):
+        return []
+    return _set_cookie(x, cookie(req, SID), 14 * 86400)
 
 
 def _enter(x, u: dict) -> ApiResult:
@@ -499,10 +507,10 @@ def _route(x, req: Request, path: str, b: dict) -> ApiResult:
     found = _session(x, req)
     if not found:
         raise Bad("Logga in igen", 401)
-    session, u = found
+    session, u, ends = found
     me = {"id": u["id"], "username": u["username"]}
     if path == "me":
-        return ApiResult(me)
+        return ApiResult(me, cookies=_stay(x, req, session, u, ends))
     if path == "logout" and m == "POST":
         x.store.write(store.delete("SESSION#" + session, "-"))
         return ApiResult(cookies=_set_cookie(x, "", 0))

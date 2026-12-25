@@ -57,7 +57,7 @@ The pipeline uses the GitHub environment `production`:
 
 1. Confirm the email from AWS about alarms.
 2. Open `/slabwood/prod/setup-link` in Systems Manager Parameter Store (region eu-north-1) and make the first account. The link is then deleted. For a new one, test the function `slabwood-prod-worker` in the AWS console with `{"job":"init","new_link":true}`.
-3. Add the mailbox as the SecureString `/slabwood/prod/smtp`: `{"host":"","port":465,"user":"","pass":"","from":""}`. Until then no mail is sent.
+3. Add the mailbox as the SecureString `/slabwood/prod/smtp`: `{"host":"","port":465,"user":"","pass":"","from":""}`. Until then no mail is sent, so a forgotten password needs a colleague who makes a link under Konton. If the only owner is locked out: add this mailbox, then ask for a new link on the login page.
 4. Connect Stripe in the admin app.
 
 ### Search engines, and the shop's own address
