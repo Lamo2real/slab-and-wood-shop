@@ -177,7 +177,7 @@ class Pages(Case):
 
     def test_closed_page(self):
         html = shop.closed(self.x)
-        for t in ("Vi öppnar snart", "<title>Öppnar snart", "Ring och boka →"):
+        for t in ("Webbshoppen är stängd just nu", "<title>Stängt just nu", "Ring och boka →"):
             self.assertIn(t, html)
         self.assertNotIn("{{", html)
 
@@ -199,6 +199,87 @@ class Pages(Case):
                 self.assertEqual(("Kolla din e-post" in html, "Utskicken är inte igång än" in html), (bool(ready), not ready))
 
 
+    def test_old_addresses_lead_on(self):
+        """Every address in the former site's sitemaps gets a permanent answer that leads to a page."""
+        old = """gitarramnen bestallningssortiment nyheter kundgalleri bordsplankor specialtra-2 mobler-till-salu oppetider gitarrvirke bookmatch-bergsask bookmatch-amerikansk-valnot
+            soffbord-planka-bergsask soffbord-planka-bergsask-2 bookmatch-bergsask-2 alm-slab amerikansk-black-cherry amerikansk-valnot-okantad-extra-breda amerikansk-ek
+            amerikansk-valnot-extra-prime-boules ek-okantad-ab-kvalitet zebrano-kantad wenge-kantad sapeli-kantad-okantad amerikansk-black-cherry-extra-prime saman-monkey-pod-okantad
+            breda-ekplankor amerikansk-ek-2 mappa-burl knivamnen bergsalm-okantad amerikansk-valnot-kantad-fas-f1 bordskiva-amerikansk-valnot lonn-okantad alm-slab-2
+            category/produkter/bordsskivor category/produkter/bordsplankor category/produkter/gitarramnen category/produkter/specialtra category/produkter/lagersortiment
+            category/produkter/bestallningsvaror tag/ek-europeisk tag/mappaburl tag/lonn-flammig""".split()
+        for p in old:
+            r = self.get(f"/{p}/")
+            self.assertEqual(r.code, 301, p)
+            self.assertTrue(r.to.isascii(), p)
+            self.assertEqual(self.get(r.to.partition("#")[0]).code, 200, p)
+        self.assertEqual([self.get(p).to for p in ("/oppetider", "/nyheter/", "/bordsplankor/", "/lonn-okantad/")], ["/butiker", "/aktuellt", "/bordsplankor", "/prislista#L%C3%B6nn"])
+        for p in ("//evil.test/", "/\\evil.test/", "/x//", "/å/", "/"):  # never to another site
+            self.assertIsNone(self.get(p).to, p)
+
+    def test_unusual_hours_are_told_beside_the_ordinary(self):
+        for path in ("/", "/kontakt", "/butiker"):
+            self.assertNotIn("Avvikande tider:", self.get(path).html)
+        self.x.t["SETTING"][0].update(special_title="Jul & nyår")
+        for path in ("/", "/kontakt", "/butiker"):
+            self.assertIn('<b class="b">Avvikande tider:</b> Jul &#38; nyår. <a class="u" href="/butiker#avvikande">', self.get(path).html)
+        self.assertIn('id="avvikande"', self.get("/butiker").html)
+        self.assertNotIn("#avvikande", shop.closed(self.x))  # that link would only lead back to the closed page
+
+    def test_typed_price_stays_whole(self):
+        self.x.t["PRODUCT"] = [product(price=None, buy_online=0, price_text="2 500–4 500 kr st")]
+        self.assertIn('<p class="price">2&nbsp;500–4&nbsp;500&nbsp;kr st</p>', self.get("/produkt/p1").html)
+
+    def test_photos_can_be_opened(self):
+        self.x.t["PRODUCT"] = [product(images='["/img/a.jpg","/uploads/b.jpg"]')]
+        html = self.get("/produkt/p1").html
+        self.assertEqual(re.findall(r'<a class="im zoom" href="([^"]+)" aria-label="([^"]+)"><img src="([^"]+)"', html),
+                         [("/img/a.jpg", "Förstora bild 1", "/img/a.jpg"), ("/uploads/b.jpg", "Förstora bild 2", "/uploads/b.jpg")])
+        self.x.t["PRODUCT"] = [product(images="[]")]
+        self.assertNotIn("zoom", self.get("/produkt/p1").html)
+
+    def test_shops_come_from_the_table(self):
+        foot = lambda: re.search(r"<h4>Butiker</h4><ul>(.*?)</ul>", self.get("/om-oss").html)[1]
+        self.x.t["STORE"] = [{**shop_row(1, "Stockholm"), "address": "Vägen 1, Länna"}, {**shop_row(2, "Göteborg"), "address": "Vägen 2"}, shop_row(3, "Halmstad")]
+        for path in ("/", "/produkt/p1"):
+            self.assertIn("Hämta i Stockholm, Göteborg eller Halmstad", self.get(path).html)
+        self.assertEqual(foot(), "<li>Stockholm, Länna</li><li>Göteborg</li><li>Halmstad, Å</li>")
+        self.x.t["STORE"][2] = shop_row(3, "Halmstad", 1)
+        for path in ("/", "/produkt/p1"):
+            self.assertIn("Hämta i Stockholm eller Göteborg", self.get(path).html)
+        self.assertTrue(foot().endswith("<li>Halmstad, bokad tid</li>"))
+        self.x.t["STORE"] = []
+        self.assertIn("<li>Hämta i butik</li>", self.get("/produkt/p1").html)
+
+    def test_shared_links_show_picture_and_text(self):
+        for v in shop.V:
+            if v not in ("tom", "kassa", "meny"):
+                html = self.get("/" if v == "index" else "/" + v).html
+                self.assertRegex(html, r'<meta name="description" content="[^"<>]{20,}"><meta property="og:title" content="[^"<>]+">', v)
+                self.assertIn('<meta property="og:image" content="http://localhost:1/img/hero.jpg">', html, v)
+        self.x.t["PRODUCT"] = [product(name='"Ek"', descr="Fin <planka>")]
+        head = self.get("/produkt/p1").html.partition("</head>")[0]
+        self.assertIn('<meta property="og:title" content="&#34;Ek&#34;"><meta property="og:description" content="12&nbsp;000&nbsp;kr. Fin &#60;planka&#62;">'
+                      '<meta property="og:image" content="http://localhost:1/img/a.jpg">', head)
+        self.x.t["PRODUCT"] = [product(stock=0, images="[]")]
+        head = self.get("/produkt/p1").html.partition("</head>")[0]
+        self.assertIn('og:description" content="1 × 2"', head)  # sold: no price to promise
+        self.assertIn("/img/hero.jpg", head)
+
+    def test_wide_oak_planks_say_ex_moms(self):
+        """The shop's own price list gives them ex moms, so the product must say so too."""
+        p = next(p for p in js.loads((Path(shop.__file__).parent.parent / "seed.json").read_text("utf-8"))["products"] if p["slug"] == "breda-ekplankor")
+        self.assertIn("ex moms", p["price_text"])
+        self.assertIn("Priserna är ex moms.", p["descr"])
+        self.assertIn("<span>Att betala inkl. moms</span>", self.get("/kassa/p1").html)
+
+    def test_styles_that_keep_things_in_view(self):
+        css = (Path(shop.__file__).parent.parent / "public/style.css").read_text("utf-8")
+        self.assertRegex(css, r"\.pop\{[^}]*max-height:calc\(100dvh - 44px\);overflow:auto")       # a phone held sideways reaches the close button
+        self.assertIn(".docked .pop{bottom:82px;max-height:calc(100dvh - 104px)}", css)
+        self.assertIn(".btn.buy-s{gap:0}", css)
+        self.assertIn(".spec li>:last-child{white-space:normal;margin-left:auto}", css)
+
+
 class Forms(Case):
     def test_contact(self):
         self.x.t["PRODUCT"] = [product(published=0)]
@@ -217,6 +298,17 @@ class Forms(Case):
         codes = [ask(f"{i}@b.se").code for i in range(30)]
         self.assertEqual(codes, [303] * 27 + [429] * 3)  # 30 in an hour from everyone together
         self.assertEqual(len(self.called("question")), 30)
+
+    def test_a_refused_message_is_not_lost(self):
+        b = {"namn": 'A "b"', "epost": "namn@gmail", "meddelande": "Rad 1\n<Rad 2>", "produkt": "1"}
+        for _ in range(3):
+            self.post("/fraga", **{**b, "epost": "a@b.se"})
+        for r, code, words in ((self.post("/fraga", **b), 400, "en giltig e-postadress"), (self.post("/fraga", **{**b, "epost": "a@b.se"}), 429, "Försök igen om en timme")):
+            self.assertEqual(r.code, code)
+            self.assertRegex(r.html, f'id="svar" tabindex="-1" role="alert" data-fel>[^<]*{words}')
+            for part in ('action="/fraga#svar"', 'name="produkt" value="1"', 'name="namn" value="A &#34;b&#34;"', ">Rad 1\n&#60;Rad 2&#62;</textarea>"):
+                self.assertIn(part, r.html)
+        self.assertIn('name="epost" value="namn@gmail"', self.post("/fraga", **b).html)
 
     def test_newsletter(self):
         self.assertEqual(self.post("/nyhetsbrev", epost="a@b.se").to, "/nyhetsbrev?tack")
@@ -331,6 +423,12 @@ class Checkout(Case):
         self.assertIn("Skriv namnet på din ort", r.html)
         self.assertIn('value="118 20"', r.html)
 
+    def test_an_error_is_scrolled_to(self):
+        html = self.buy(ort="118 20").html
+        self.assertIn('action="/kassa/p1#fel"', html)
+        self.assertIn('id="fel" tabindex="-1" role="alert"', html)
+        self.assertNotIn('id="fel"', self.get("/kassa/p1").html)
+
     def test_only_an_answer_to_a_form_sounds_like_a_failure(self):
         self.assertIn("data-fel", self.buy(namn="").html)
         self.assertNotIn("data-fel", self.get("/kassa/p1", kod="FEL").html)
@@ -356,6 +454,14 @@ class Checkout(Case):
         self.settled = {"paid": 1}
         self.assertIn("&#60;P&#62; är reserverad åt dig.", page("/kassa-avbruten").html)
         self.assertEqual(len(self.called("abandon")), 1)
+
+    def test_thanks_say_what_happens_next(self):
+        self.x.t["SETTING"][0].update(special_title="Jul")
+        o = {"ref": "NS-1", "product_name": "P", "store": "Stockholm", "test": 0, "amount": 12000}
+        html = shop.thanks(self.x, o).html
+        for part in ("Vänta tills vi hör av oss innan du åker.", 'Betalt: <b class="b">12&nbsp;000&nbsp;kr</b>', "070-781 80 46", "Vägen 1, Å", '<span>Onsdag</span><span class="b">12–18</span>', "Avvikande tider:"):
+            self.assertIn(part, html)
+        self.assertIn("Vänta tills", shop.thanks(self.x, {**o, "store": "Borttagen"}).html)  # the shop has another name now
 
 
 if __name__ == "__main__":
