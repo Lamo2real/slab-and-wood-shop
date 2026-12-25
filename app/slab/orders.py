@@ -14,7 +14,7 @@ STATUSES = {"order": ("Ny", "Klar att hämta", FETCHED, CANCELLED), "question": 
 STRIPE = ("SETTING", "stripe")
 # Every column an order has, so no reader ever meets a missing one.
 EMPTY = {"product_id": None, "product_name": "", "wood": "", "category": "", "amount": None, "rea": 0, "discount": 0,
-         "discount_code": "", "discount_id": None, "dpk": "", "store": "", "pay": "", "name": "", "phone": "",
+         "discount_code": "", "discount_id": None, "dpk": "", "store": "", "pay": "", "name": "", "phone": "", "city": "",
          "email": "", "message": "", "status": "Ny", "test": 0, "paid": 0, "hidden": 0, "token": "", "session": "",
          "expires": 0, "base": ""}
 
@@ -62,7 +62,9 @@ def unpaid(x, email: str) -> int:
 def listing(x) -> list[dict]:
     """The newest ones. Questions have their own limit, so spam can never push out an order."""
     out, room = [], {"order": 500, "question": 200}
-    for o in x.store.newest("ORDER"):
+    for n, o in enumerate(x.store.newest("ORDER")):
+        if n >= 5000 and not room["order"]:  # few questions: do not read every order there is to find more
+            break
         if not o.get("hidden") and room[o["kind"]]:
             room[o["kind"]] -= 1
             out.append(shape("ORDER", o))
@@ -162,7 +164,8 @@ def reserve(x, o: dict, p: dict, code: str, rev: int) -> str:
                        else update(_buyer(o), "-", "ADD #n :one", cond, upsert=True, one=1, zero=0))
         elif not o["test"]:
             ops.append(_one_more_order(o))
-        ops += [put("ORDER", key(o["id"]), o), put("REF#" + o["ref"], "-", {"id": o["id"]})]
+        old = {"ttl": now // 1000 + 30 * 86400} if o["test"] else {}  # test orders disappear by themselves after 30 days
+        ops += [put("ORDER", key(o["id"]), {**o, **old}), put("REF#" + o["ref"], "-", {"id": o["id"], **old})]
         if o["status"] == WAITING:
             ops.append(put("PENDING", key(o["id"]), {"id": o["id"], "created": o["created"]}))
         return ops, "ok"
@@ -243,6 +246,8 @@ def remove(x, id: int) -> None:
         same_status = {"cond": "#status = :old AND #hidden = :zero", "old": o["status"], "zero": 0}
         if _real(o) and o["paid"]:  # the sale stays in the statistics, the customer does not
             gone = dict.fromkeys(("name", "phone", "email", "message", "token", "session"), "")
+            if set(o.get("city") or "") & set("0123456789,"):  # more than a town, maybe a street address
+                gone["city"] = ""
             sets = ", ".join(f"#{k} = :{k}" for k in gone)
             ops = [update("ORDER", key(id), f"SET {sets}, #hidden = :one", **same_status, **gone, one=1)]
         else:

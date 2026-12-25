@@ -122,6 +122,8 @@ def _admin(x, req, path, q, read) -> Response:
             return _error(x, 400)
         r = admin.api(x, req, path[5:], data)
         return _send(x, r.code or 200, js.dumps({} if r.body is None else r.body), JSON, r.cookies)
+    if read and path == "/sound.js" and (f := _file(x, "public", path, "no-cache")):  # shared with the shop
+        return f
     if read and (f := _file(x, "admin", "/index.html" if path == "/" else path, "no-cache")):
         return f
     return _send(x, 404, "Finns inte", PLAIN)
@@ -133,7 +135,7 @@ def _code(v) -> str:
 
 def _shop(x, req, path, q, read) -> Response:
     end = "; Secure" if x.cfg.secure else ""
-    if path in ("/style.css", "/motion.js") and (f := _file(x, "public", path, "no-cache")):
+    if path in ("/style.css", "/motion.js", "/sound.js") and (f := _file(x, "public", path, "no-cache")):
         return f
     if not read and req.method != "POST":
         return _send(x, 405)

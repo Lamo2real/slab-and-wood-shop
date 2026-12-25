@@ -29,7 +29,8 @@ x=V['butiker']; x=cut(x,'<section class="pad" style="padding-top:72px">','<secti
 V['tom']='{{BODY}}'
 C=dict(PG); names={k:t for k,(t,b) in C.items()}
 def web(h):
-    h=h.replace('</body>','<script src="/motion.js" defer></script></body>')
+    h=h.replace('</body>','<script src="/motion.js" defer></script><script src="/sound.js" defer></script></body>')
+    h=h.replace('<a href="#top">Till toppen ↑</a></div></footer>','<button type="button" class="ljud" aria-pressed="true" hidden>Ljud på</button><a href="#top">Till toppen ↑</a></div></footer>')
     h=re.sub(r'href="([a-zåäö0-9-]+)\.html(#[^"]*)?"',lambda m:f'href="/{"" if m[1]=="index" else m[1]}{m[2] or ""}"',h)
     return h.replace('"img/','"/img/').replace('href="style.css"','href="/style.css"')
 note=hdr('index'); a=note.index('<div class="note">'); NOTE=note[a:note.index('</div>',a)+6]

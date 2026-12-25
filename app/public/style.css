@@ -233,3 +233,6 @@ a:is(.ph,.im){overflow:hidden}a:is(.ph,.im) img{transition:scale .9s cubic-bezie
 .fld input,.fld textarea,.kod input{transition:border-color .2s,box-shadow .2s}:is(.fld,.kod) :is(input,textarea):hover{border-color:var(--wood);box-shadow:inset 0 0 0 1px var(--wood)}
 label.opt{transition:background-color .2s,box-shadow .2s,scale .4s cubic-bezier(.3,1.6,.5,1)}label.opt:hover{background:var(--sage-pale);box-shadow:inset 0 0 0 1px var(--wood)}label.opt:active{scale:.97;transition-duration:.06s}
 @media (prefers-reduced-motion:reduce){.btn,.nav>a:not(.btn),.logo,.menu,.chip,.tile,.cta,.stang,.rings,label.opt,a:is(.ph,.im) img,:is(.mm,.mega) a:not(.btn){transition:none}:is(.btn,.logo,.menu,.chip,.stang,.rings,.nav>a:not(.btn),label.opt):is(:hover,:active),a:is(.ph,.im) img,.pair a.ph img,.card a.im img{scale:none!important}:is(.mm,.mega) a:not(.btn):hover{padding-left:0}}
+/* sound on or off, in the footer */
+.ft .end .ljud{border:0;background:none;padding:0;font:inherit;color:inherit;text-decoration:underline;text-underline-offset:4px;line-height:inherit;margin-left:auto}.ft .end .ljud[hidden]{display:none}.ft .end .ljud:hover{color:var(--ink);text-decoration-thickness:2px}
+@media(max-width:760px){.ft .end .ljud{margin-left:0}}

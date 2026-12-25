@@ -30,7 +30,7 @@ function req(host, path, { method = 'GET', body, cookie, origin, type } = {}) {
 }
 const api = (path, method = 'GET', data, o = {}) => req(ADM, '/api/' + path, { method, body: data === undefined ? undefined : JSON.stringify(data), cookie: sid, ...o });
 const page = (p, o = {}) => req(SHOP, p, { cookie: pv, ...o });
-const buy = (slug, pris, over = {}) => page('/kassa/' + slug, { method: 'POST', body: new URLSearchParams({ pris, butik: 'Stockholm', namn: 'Test Kund', telefon: '070-000 00 00', epost: 'kund@example.test', ...over }).toString() });
+const buy = (slug, pris, over = {}) => page('/kassa/' + slug, { method: 'POST', body: new URLSearchParams({ pris, butik: 'Stockholm', namn: 'Test Kund', telefon: '070-000 00 00', ort: 'Lund', epost: 'kund@example.test', ...over }).toString() });
 const product = async slug => (await api('products')).j.find(p => p.slug === slug);
 const lastSes = () => [...ses.values()].at(-1), local = u => u.replace('http://' + SHOP, '');
 const pass = 'ett-provlosen-123', outbox = () => existsSync(join(D, 'outbox')) ? readdirSync(join(D, 'outbox')).filter(f => f.endsWith('.txt')).sort().map(f => readFileSync(join(D, 'outbox', f), 'utf8')) : [], wait = ms => new Promise(r => setTimeout(r, ms));
@@ -94,7 +94,7 @@ test('only a restricted Stripe key is accepted', async () => {
   let r = await api('stripe', 'POST', { key: TKEY, password: pass }); assert.equal(r.code, 200); assert.equal(r.j.mode, 'test'); assert.equal(lastSes().status, 'expired');
   assert.ok(!r.t.includes(TKEY)); assert.ok(!readFileSync(join(D, 'shop.db')).includes(TKEY)); 
 });
-test('test orders never touch stock', async () => { const a = await product('bookmatch-ek'); const r = await buy('bookmatch-ek', a.price); assert.equal(r.code, 303); const s = lastSes(); s.status = 'complete'; s.payment_status = 'paid'; assert.match((await page(local(s.success))).t, /inga pengar har dragits/); assert.equal((await product('bookmatch-ek')).stock, a.stock); });
+test('test orders never touch stock', async () => { const a = await product('bookmatch-ek'); const r = await buy('bookmatch-ek', a.price); assert.equal(r.code, 303); const s = lastSes(); s.status = 'complete'; s.payment_status = 'paid'; assert.match((await page(local(s.success))).t, /Inga pengar har dragits.*inte reserverad/); assert.equal((await product('bookmatch-ek')).stock, a.stock); });
 test('live: connect, open, buy', async () => {
   assert.equal((await api('stripe', 'POST', { key: KEY, password: pass })).j.mode, 'live'); assert.equal((await page('/', { cookie: '' })).code, 200); assert.equal((await api('stripe', 'PUT', { open: true })).j.open, true); assert.equal((await page('/', { cookie: '' })).code, 200); pv = '';
   const a = await product('bookmatch-ek'); assert.equal((await buy('bookmatch-ek', 1)).code, 409); assert.equal((await buy('bookmatch-ek', a.price, { epost: 'x' })).code, 400); assert.equal((await buy('bookmatch-ek', a.price, { butik: 'Mars' })).code, 400);
@@ -206,7 +206,7 @@ test('coming soon: band, one email when it is back', async () => {
 });
 // ---------- statistics: numbers with known answers ----------
 const NOW = '2026-05-20T10:00:00Z'; let nr = 0;
-const ord = (day, amount, x = {}) => ({ kind: 'order', test: 0, paid: 1, status: 'Hämtad', created: day.length > 10 ? day : day + 'T10:00:00.000Z', amount, product_id: ++nr + 100, product_name: 'P' + nr, wood: 'Ek', category: 'bordsplankor', store: 'Stockholm', email: '', discount: 0, discount_code: '', ...x });
+const ord = (day, amount, x = {}) => ({ kind: 'order', test: 0, paid: 1, status: 'Hämtad', created: day.length > 10 ? day : day + 'T10:00:00.000Z', amount, product_id: ++nr + 100, product_name: 'P' + nr, wood: 'Ek', category: 'bordsplankor', store: 'Stockholm', city: '', email: '', discount: 0, discount_code: '', ...x });
 const prod = (id, x = {}) => ({ id, name: 'Vara ' + id, price: 1000, stock: 1, published: 1, buy_online: 1, created: '', ...x });
 const st = (o = {}, period = '3m', now = NOW) => stats({ orders: [], products: [], waits: [], subscribers: [], ...o }, period, now);
 test('statistics: empty shop', () => {
@@ -259,7 +259,7 @@ test('statistics in the admin app: login, snapshot, deleted order keeps the sale
   const b = { name: 'Provplanka', category: 'mobler', wood: 'Provträ', size: '1', fit: '', descr: '', price: 5000, price_text: '', price_note: '', buy_online: 1, stock: 3, published: 1, sort: 1, specs: [], images: [], created: '2001-01-01' }, get = async p => (await api('stats' + (p ? '/' + p : ''))).j;
   const p = (await api('products', 'POST', b)).j, was = await get(''); assert.ok(Date.now() - Date.parse(p.created) < 6e4); assert.equal((await api('products/' + p.id, 'PUT', { ...p, created: '2001-01-01' })).j.created, p.created); assert.ok(!('created' in (await api('templates', 'POST', { name: 'M', from: p.id })).j.at(-1).data));
   const pay = async () => { assert.equal((await buy(p.slug, 5000, { epost: 'statistik@example.test', namn: 'Hemlig Kund' })).code, 303); const s = lastSes(); s.status = 'complete'; s.payment_status = 'paid'; await page(local(s.success)); return { s, o: (await api('orders')).j.find(o => o.ref === s.client_reference_id) }; };
-  const one = await pay(), two = await pay(); let now = await get(''); assert.equal(now.total, was.total + 10000); assert.equal(now.n, was.n + 2); assert.equal(now.todo.n, was.todo.n + 2);
+  const one = await pay(), two = await pay(); let now = await get(''); assert.equal(now.total, was.total + 10000); assert.equal(now.n, was.n + 2); assert.equal(now.todo.n, was.todo.n + 2); assert.ok(now.cities.rows.find(r => r.name === 'Lund').n >= 2); assert.equal(one.o.city, 'Lund');
   await api('orders/' + two.o.id, 'PUT', { status: 'Avbruten' }); now = await get(''); assert.equal(now.total, was.total + 5000); assert.equal(now.cancelled.n, was.cancelled.n + 1);
   assert.equal((await api('orders/' + one.o.id, 'DELETE')).code, 400); await api('orders/' + one.o.id, 'PUT', { status: 'Hämtad' }); for (const x of [one, two]) assert.equal((await api('orders/' + x.o.id, 'DELETE')).code, 200);
   const after = await get(''); assert.deepEqual([after.total, after.n, after.cancelled], [now.total, now.n, now.cancelled]); assert.doesNotMatch(JSON.stringify([after, await get('12m')]), /@|Hemlig|070/);
@@ -269,7 +269,7 @@ test('statistics in the admin app: login, snapshot, deleted order keeps the sale
     await api('products/' + p.id, 'DELETE'); const q = (await api('products', 'POST', b)).j; assert.ok(q.id > p.id); await api('products/' + q.id, 'DELETE'); assert.equal((await get('')).total, now.total); // a new product never inherits old sales
     const ask = (await api('orders')).j.find(o => o.kind === 'question'); await api('orders/' + ask.id, 'DELETE'); assert.equal(row(ask.id), undefined); const t = (await api('orders')).j.find(o => o.test); await api('orders/' + t.id, 'PUT', { status: 'Hämtad' }); await api('orders/' + t.id, 'DELETE'); assert.equal(row(t.id), undefined);
   }
-  assert.match((await req(ADM, '/stats.js')).h['content-type'], /javascript/);
+  assert.match((await req(ADM, '/stats.js')).h['content-type'], /javascript/); for (const h of [SHOP, ADM]) assert.match((await req(h, '/sound.js')).t, /ClickSounds/);
 });
 test('orders keep the wood and category they were sold with, and numbers are never used again', async () => {
   const b = { name: 'Minnesplanka', category: 'mobler', wood: 'Alm', price: 4000, buy_online: 1, stock: 2, published: 1, specs: [], images: [] }, total = async () => { const s = (await api('stats')).j; return [s.total, s.n]; };

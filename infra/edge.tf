@@ -2,8 +2,8 @@
 locals {
   # path => S3 origin. What S3 doesn't have is asked from the API, so a missing picture gives the site's own answer.
   file_paths = {
-    shop  = { "/img/*" = "static", "/font/*" = "static", "/uploads/*" = "uploads", "/style.css" = "static", "/motion.js" = "static" }
-    admin = { "/img/*" = "static", "/font/*" = "static", "/uploads/*" = "uploads" }
+    shop  = { "/img/*" = "static", "/font/*" = "static", "/uploads/*" = "uploads", "/style.css" = "static", "/motion.js" = "static", "/sound.js" = "static" }
+    admin = { "/img/*" = "static", "/font/*" = "static", "/uploads/*" = "uploads", "/sound.js" = "static" }
   }
   buckets = { static = aws_s3_bucket.static, uploads = aws_s3_bucket.uploads }
 

@@ -25,7 +25,7 @@ addEventListener('dragstart', e => { if (e.target.closest?.('a,img')) e.preventD
   const hide = () => { p.classList.remove('in'); setTimeout(() => p.hidden = true, 500); };
   setTimeout(show, 15000); addEventListener('scroll', () => { if (scrollY > (document.documentElement.scrollHeight - innerHeight) * .4) show(); }, { passive: true });
   p.querySelector('.stang').onclick = () => { rest(30); hide(); }; addEventListener('keydown', e => { if (e.key === 'Escape' && shown && !p.hidden) { rest(30); hide(); } });
-  const f = p.querySelector('form'); f.onsubmit = async e => { e.preventDefault(); const b = f.querySelector('.btn'); b.disabled = true; try { const r = await fetch('/nyhetsbrev', { method: 'POST', body: new URLSearchParams(new FormData(f)) }); if (!r.ok) throw 0; rest(3650); p.querySelector('.pv').hidden = true; p.querySelector('.pt').hidden = false; } catch { f.submit(); } b.disabled = false; };
+  const f = p.querySelector('form'); f.onsubmit = async e => { e.preventDefault(); const b = f.querySelector('.btn'); b.disabled = true; b.setAttribute('aria-busy', 'true'); try { const r = await fetch('/nyhetsbrev', { method: 'POST', body: new URLSearchParams(new FormData(f)) }); if (!r.ok) throw 0; rest(3650); p.querySelector('.pv').hidden = true; p.querySelector('.pt').hidden = false; } catch { f.submit(); } b.disabled = false; b.removeAttribute('aria-busy'); };
 })();
 // The top bar slims down once it starts following along. "Stäng" on the menu page returns to where the visitor was.
 (() => {

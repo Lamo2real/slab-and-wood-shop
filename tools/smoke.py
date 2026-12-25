@@ -123,6 +123,7 @@ def checks(shop: str, admin: str, apis: dict[str, str], visible: bool) -> list:
         ("picture", lambda: file(shop, "/img/hero.jpg", "image/jpeg", hour, not visible)),
         ("font", lambda: file(shop, "/font/Inter.woff2", "font/woff2", hour, not visible, True)),
         ("font in admin", lambda: file(admin, "/font/Inter.woff2", "font/woff2", hour, True, True)),
+        ("sounds in both apps", lambda: [file(u, "/sound.js", "text/javascript; charset=utf-8", "no-cache", h) for u, h in ((shop, not visible), (admin, True))]),
         ("style", lambda: file(shop, "/style.css", "text/css; charset=utf-8", "no-cache", not visible)),
     ]
     return out + ([("http goes to https", to_https)] if shop.startswith("https://") else [])
