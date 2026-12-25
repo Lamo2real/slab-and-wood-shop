@@ -1,0 +1,79 @@
+
+/* ---- Warm wood theme ---- */
+:root{--paper:#F8F3EA;--ink:#2B211A;--sage:#A3A992;--sage-deep:#5F5A4A;--sage-pale:#EFE7D8;--line:#DDD2C0;--wood:#6B4226;--birch:#DCC7A6;
+--grain:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='68' fill='none' stroke='%23fff' stroke-opacity='.1'%3E%3Cpath d='M0 9c60-8 90 7 140 2s70-6 100-2M0 22c50-6 70 5 110 4s80-10 130-4M0 35c40-3 60-7 90-3s20 8 60 6 60-6 90-3M0 48c60 6 110-6 150-2s60 5 90 2M0 60c70-5 100 6 150 2s60-5 90-2'/%3E%3C/svg%3E")}
+.btn{background:var(--wood) var(--grain) 0 50%;color:#FFF9F0;border-radius:8px;gap:11px;transition:background-color .25s,background-position .7s ease-out}
+.btn:hover{background-color:#573419;background-position:-36px 50%}
+.btn.o{background:none;color:var(--wood);border:1.5px solid var(--wood)}.btn.o:hover{background:var(--sage-pale)}
+.btn.sold,.btn.sold:hover{background:var(--sage-pale);color:var(--sage-deep)}
+.wi{width:21px;height:21px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;transition:transform .45s ease-out}.xl .wi{width:26px;height:26px}
+.btn:hover .wi-leaf{transform:rotate(-9deg)}.btn:hover .wi-tree{transform:scale(1.08)}.btn:hover .wi-table{transform:translateY(-1.5px)}.btn:hover .wi-plank{transform:translateX(2px)}
+.buy-s .wi{margin-right:9px}.note{background:var(--birch)}
+.card .im,.thumbs div,.opt,.fld input,.fld textarea,.box,.msg,.chip,.panel,.cta{border-radius:8px}.box{background:var(--sage-pale)}
+.chip.on{background:var(--ink);color:var(--paper)}.chk .pair:nth-child(even) .tile{background:var(--birch)}.opt{background:#fffdf8}.fld input,.fld textarea{background:#fffdf8;border-color:#8d8371}
+.kassa .r{background:var(--birch)}.pvb{background:var(--ink);color:var(--paper);text-align:center;padding:9px 16px;font-size:14px}
+.home{display:grid;grid-template-columns:7fr 5fr;gap:var(--gap)}.home figure{position:relative;overflow:hidden;border-radius:8px}.home figure:first-child{grid-row:span 2;min-height:760px}.home figure:not(:first-child){height:calc(380px - var(--gap)/2)}
+.home img{position:absolute;inset:0}.home figcaption{position:absolute;left:14px;bottom:14px;background:var(--paper);padding:6px 12px;border-radius:6px;font-size:14px}
+.twig{display:block;width:210px;height:44px;margin:0 auto;fill:none;stroke:var(--wood);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;overflow:visible}.twigs{padding-top:calc(var(--sec)*.75);margin-bottom:calc(var(--sec)*-.35)}
+/* scrolling: tree rings grow with the page, content settles gently into place */
+html{scroll-behavior:smooth}
+.rings{position:fixed;right:22px;bottom:22px;z-index:20;width:58px;height:58px;border-radius:50%;background:var(--paper);box-shadow:0 2px 12px rgba(43,33,26,.18);opacity:0;visibility:hidden;transform:scale(.85);transition:opacity .4s,transform .4s,visibility .4s}
+.rings.on{opacity:1;visibility:visible;transform:none}.rings svg{width:58px;height:58px;display:block;fill:none;stroke:var(--wood);stroke-width:1.7;stroke-linecap:round}.rings .bg{stroke:var(--line)}
+.js .rv{opacity:0;transform:translateY(16px)}.js .rv.in{opacity:1;transform:none;transition:opacity .8s ease-out,transform .9s cubic-bezier(.2,.7,.2,1);transition-delay:var(--d,0ms)}
+.js .twig path{stroke-dasharray:1;stroke-dashoffset:1}.js .twig.in path{stroke-dashoffset:0;transition:stroke-dashoffset 1.5s ease-out;transition-delay:var(--d,0ms)}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.js .rv,.js .rv.in,.wi,.btn,.rings{transition:none;opacity:1;transform:none}.rings:not(.on){opacity:0}.js .twig path{stroke-dashoffset:0;transition:none}}
+@container page (max-width:1180px){.home figure:first-child{min-height:600px}.home figure:not(:first-child){height:calc(300px - var(--gap)/2)}}
+@container page (max-width:700px){.home{grid-template-columns:1fr 1fr;gap:12px}.home figure:first-child{grid-column:1/-1;min-height:0;height:380px}.home figure:not(:first-child){height:210px}.home figcaption{left:8px;bottom:8px;font-size:12px;padding:4px 8px}.buy-s{padding:0 13px;margin-right:12px}.buy-s .wi{margin-right:6px;width:18px;height:18px}}
+@container page (max-width:380px){.logo img{display:none}}
+@media (max-width:700px){.rings{right:14px;bottom:14px;width:50px;height:50px}.rings svg{width:50px;height:50px}}
+.card{min-width:0}.card h3,.card p{overflow-wrap:break-word;hyphens:auto}
+@container page (max-width:380px){footer a{overflow-wrap:anywhere}.card h3{font-size:18px}.card .btn{padding:0 8px;gap:7px;font-size:14px}}
+@container page (max-width:380px){.logo{font-size:14px}.buy-s{padding:0 10px;margin-right:8px}}
+/* coming back soon: muted photo with a diagonal wooden band */
+.slut{display:block;position:relative;width:100%;height:100%;overflow:hidden}.slut img{filter:grayscale(.75) sepia(.18) brightness(1.08);opacity:.5}
+.band{position:absolute;left:-25%;width:150%;top:50%;transform:translateY(-50%) rotate(-20deg);background:var(--wood) var(--grain);color:#FFF9F0;text-align:center;font:400 clamp(17px,2cqw,26px)/1.2 "Slab Facett",sans-serif;padding:11px 0;box-shadow:0 3px 14px rgba(43,33,26,.25)}
+.thumbs .band{display:none}.soon{font-weight:600;color:var(--wood);margin-bottom:6px}
+/* discount code */
+.kod{background:var(--sage-pale);border:2px dashed var(--wood);border-radius:10px;padding:20px;display:grid;grid-template-columns:1fr auto;gap:12px;align-items:end}.kod input{text-transform:uppercase;font-weight:600;letter-spacing:.06em}.kod .btn{height:56px;background:#fffdf8}.kod.ja{background:#E6EBD8;border-color:#3F5B35}.kod p{grid-column:1/-1;font-weight:600}.kfel{color:#9A2F1C}.kja{color:#3F5B35}
+.kodrad{background:#E6EBD8;color:#2f4526;text-align:center;padding:10px 16px;font-size:15px}
+.biljett{display:grid;justify-items:center;gap:4px;max-width:460px;background:#F3E6CF;border:2px dashed var(--wood);border-radius:12px;padding:26px 18px;text-align:center}.biljett b{font:700 clamp(24px,6cqw,34px)/1.3 Menlo,Consolas,monospace;letter-spacing:.06em;color:var(--wood);user-select:all}
+.sign{display:grid;gap:14px;max-width:460px;position:relative}
+.pop{position:fixed;left:22px;bottom:22px;z-index:30;width:min(400px,calc(100vw - 28px));background:#FFFDF8;border-radius:14px;box-shadow:0 14px 50px rgba(43,33,26,.28);padding:30px 28px 24px;border-top:8px solid var(--wood);opacity:0;transform:translateY(18px);transition:opacity .5s,transform .6s cubic-bezier(.2,.7,.2,1)}.pop.in{opacity:1;transform:none}.pop h2{font-size:30px;line-height:1.15;padding-right:30px}.pop p{margin:10px 0 16px}.pop .sign p{margin:0}
+.stang{position:absolute;right:8px;top:8px;width:44px;height:44px;border:0;background:none;font-size:28px;line-height:1;cursor:pointer;color:var(--ink)}
+@media(max-width:700px){.pop{left:14px;bottom:14px;padding:24px 20px 18px}.pop h2{font-size:26px}}
+@media(prefers-reduced-motion:reduce){.pop{transition:none}}
+@container page (max-width:480px){.kod{grid-template-columns:1fr;padding:16px}}
+
+/* start page: centred, few words, photo below */
+.w .h2o{display:flex;flex-direction:column;height:auto}.w .h2o .tx{padding:64px var(--m) 48px;align-items:center;text-align:center}.w .h2o h1.d{font-size:clamp(40px,6.4cqw,104px);max-width:12em;text-wrap:balance}.w .h2o .lead{color:#796852;margin:20px 0 32px;max-width:26em}
+.w .h2o .ph{height:clamp(300px,44vh,520px);width:calc(100% - 2*var(--m));max-width:1344px;margin:0 auto;border-radius:10px}.w .h2o .ph img{object-position:50% 45%}
+@container page (max-width:700px){.w .h2o .tx{padding:44px var(--m) 32px}.w .h2o h1.d{font-size:12.6cqw}.w .h2o .lead{margin:14px 0 26px}.w .h2o .ph{height:340px}}
+
+/* the top bar follows along: logo, menu and buy button stay in reach. It gets slimmer without moving the page. */
+.page{overflow:clip}main :is([id],a,button,input,textarea,select,label){scroll-margin-top:88px}
+.hd{position:sticky;top:0;z-index:15;transition:height .35s cubic-bezier(.2,.7,.2,1),margin-bottom .35s cubic-bezier(.2,.7,.2,1),box-shadow .35s}.logo img{transition:width .35s cubic-bezier(.2,.7,.2,1),height .35s cubic-bezier(.2,.7,.2,1)}
+.hd.fast{height:68px;margin-bottom:20px;box-shadow:0 6px 24px rgba(43,33,26,.1)}.hd.fast .logo img{width:42px;height:42px}
+@container page (max-width:700px){.hd.fast{height:58px;margin-bottom:10px}.hd.fast .logo img{width:36px;height:36px}}
+@media (prefers-reduced-motion:reduce){.hd,.logo img{transition:none}}
+@media print{.hd{position:static}}
+@container page (max-width:380px){.card .btn .wi{display:none}.card .btn{font-size:13px;letter-spacing:-.01em;padding:0 4px}.hd{gap:8px}}
+
+/* buy and menu, pulled down beside the tree stamp while scrolling */
+.dock{position:fixed;right:92px;bottom:22px;z-index:19;height:58px;padding:6px;display:flex;align-items:center;gap:4px;border-radius:14px;visibility:hidden;will-change:transform;--q:0}.dock.on{visibility:visible}
+.dock:before{content:"";position:absolute;inset:0;border-radius:14px;background:var(--paper);box-shadow:0 4px 22px rgba(43,33,26,.24);opacity:var(--q)}
+.dock>a{position:relative}.dock .btn{height:46px;padding:0 20px;font-size:16px}.dock .menu{display:flex;height:46px;padding:0 14px;font-size:16px}
+.away{visibility:hidden}.docked .rings{opacity:1;visibility:visible;transform:none}
+.nav>a:not(.btn){transition:transform .5s cubic-bezier(.65,0,.2,1)}.docked .nav>a:not(.btn){transform:translateX(158px)}
+.hd{transition:height .35s cubic-bezier(.2,.7,.2,1),margin-bottom .35s cubic-bezier(.2,.7,.2,1),box-shadow .35s,transform .45s cubic-bezier(.65,0,.2,1)}
+html:not(.slim) .dock .menu{display:none}.lift .ft{padding-bottom:104px}
+.slim.docked .hd:not(:has(.logo:focus-visible)){transform:translateY(-110%);box-shadow:none}
+@media (max-width:700px){.dock{right:74px;bottom:10px}.lift .ft{padding-bottom:88px}}
+@media (max-width:800px) and (min-height:481px){.docked .pop{bottom:82px}}
+@media (max-width:379px){.dock .desk-i{display:none}}
+@media (max-width:1180px) and (pointer:coarse){.docked:has(main :is(input:not([type=radio]),textarea):focus) .dock{opacity:0;pointer-events:none}}
+/* the plus spins a quarter turn: quick start, soft stop, and the same way back */
+.plus{transition:transform .4s cubic-bezier(.5,0,.1,1)}a:hover .plus,a:focus-visible .plus,a:active .plus{transform:rotate(90deg)}a:hover .minus,a:focus-visible .minus,a:active .minus{transform:rotate(180deg)}
+@media (prefers-reduced-motion:reduce){.plus,.hd,.nav>a:not(.btn){transition:none}a:hover .plus{transform:none}}
+.dock .btn{gap:0}.dock .btn .wi{margin-right:10px}.dock .menu{padding:0 calc(14px*var(--q)) 0 14px}
+@media (min-width:380px) and (max-width:700px){.dock .desk-i{display:inline-block;overflow:hidden;white-space:nowrap;max-width:calc(66px*var(--q));opacity:var(--q)}}
+@media print{.dock,.rings,.pop{display:none}.docked .hd,.slim.docked .hd:not(:has(.logo:focus-visible)){transform:none;transition:none}}

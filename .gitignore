@@ -1,0 +1,18 @@
+# live data, accounts and keys: never in the repository
+app/data/
+app/data-demo/
+.env*
+*.key
+*.db*
+node_modules/
+__pycache__/
+.DS_Store
+# working material from the design phase
+/research/
+/research2/
+/research-stripe/
+/preview/
+/v1/
+/shots.sh
+/t2.py
+/t3.py

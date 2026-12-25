@@ -1,0 +1,733 @@
+{
+ "products": [
+  {
+   "slug": "bookmatch-ek",
+   "name": "Bookmatch ek",
+   "category": "bordsplankor",
+   "wood": "Ek",
+   "size": "315 × 60 × 5,2 cm per planka",
+   "fit": "Till bord upp till 315 cm",
+   "descr": "Två ekplankor ur samma stock. Lagda sida vid sida speglar de varandra och blir en hel bordsskiva med naturlig kant.",
+   "price": 10000,
+   "price_text": "",
+   "price_note": "Priset gäller hela paret",
+   "buy_online": 1,
+   "stock": 1,
+   "published": 1,
+   "sort": 1,
+   "specs": [
+    {
+     "l": "Kant",
+     "v": "Okantad"
+    }
+   ],
+   "images": [
+    "/img/bm-ek.jpg"
+   ]
+  },
+  {
+   "slug": "bookmatch-amerikansk-valnot",
+   "name": "Bookmatch amerikansk valnöt",
+   "category": "bordsplankor",
+   "wood": "Valnöt",
+   "size": "308 × 50–60 × 5,2 cm per planka",
+   "fit": "Till bord upp till 308 cm",
+   "descr": "Två plankor i amerikansk valnöt som läggs sida vid sida, så att mönstret speglas.",
+   "price": 18000,
+   "price_text": "",
+   "price_note": "Priset gäller hela paret",
+   "buy_online": 1,
+   "stock": 1,
+   "published": 1,
+   "sort": 2,
+   "specs": [
+    {
+     "l": "Kant",
+     "v": "Okantad"
+    }
+   ],
+   "images": [
+    "/img/bm-valnot-us.jpg"
+   ]
+  },
+  {
+   "slug": "bookmatch-europeisk-valnot",
+   "name": "Bookmatch europeisk valnöt",
+   "category": "bordsplankor",
+   "wood": "Valnöt",
+   "size": "270 × 158 × 6 cm",
+   "fit": "Till bord upp till 270 cm",
+   "descr": "Två plankor i europeisk valnöt som läggs sida vid sida, så att mönstret speglas.",
+   "price": 14000,
+   "price_text": "",
+   "price_note": "Priset gäller hela paret",
+   "buy_online": 1,
+   "stock": 1,
+   "published": 1,
+   "sort": 3,
+   "specs": [
+    {
+     "l": "Kant",
+     "v": "Okantad"
+    }
+   ],
+   "images": [
+    "/img/bm-valnot-eu.jpg"
+   ]
+  },
+  {
+   "slug": "trissa-i-alm",
+   "name": "Trissa i alm",
+   "category": "bordsplankor",
+   "wood": "Alm",
+   "size": "100 × 100 × 10 cm",
+   "fit": "Till runda bord och soffbord",
+   "descr": "En skiva sågad tvärs över stammen, med alla årsringar synliga.",
+   "price": 4000,
+   "price_text": "",
+   "price_note": "Priset gäller en trissa",
+   "buy_online": 1,
+   "stock": 1,
+   "published": 1,
+   "sort": 4,
+   "specs": [
+    {
+     "l": "Kant",
+     "v": "Okantad"
+    }
+   ],
+   "images": [
+    "/img/burl-trissa.jpg"
+   ]
+  },
+  {
+   "slug": "trissa-i-mappa-burl",
+   "name": "Trissa i Mappa Burl",
+   "category": "bordsplankor",
+   "wood": "Mappa Burl",
+   "size": "105 × 95 × 10 cm",
+   "fit": "Till runda bord och soffbord",
+   "descr": "En skiva sågad tvärs över stammen, med livlig teckning i virket.",
+   "price": 5000,
+   "price_text": "",
+   "price_note": "Priset gäller en trissa",
+   "buy_online": 1,
+   "stock": 1,
+   "published": 1,
+   "sort": 5,
+   "specs": [
+    {
+     "l": "Kant",
+     "v": "Okantad"
+    }
+   ],
+   "images": [
+    "/img/alm-trissa.jpg"
+   ]
+  },
+  {
+   "slug": "breda-ekplankor",
+   "name": "Breda ekplankor",
+   "category": "bordsplankor",
+   "wood": "Ek",
+   "size": "300 × 50+ × 5 cm",
+   "fit": "Säljs per styck efter klass",
+   "descr": "Okantad europeisk ek. Välj två plankor ur samma stock för ett bookmatchat par.",
+   "price": null,
+   "price_text": "2 500–4 500 kr st",
+   "price_note": "",
+   "buy_online": 0,
+   "stock": 0,
+   "published": 1,
+   "sort": 6,
+   "specs": [
+    {
+     "l": "Klass 1",
+     "v": "4 500 kr"
+    },
+    {
+     "l": "Klass 2",
+     "v": "3 500 kr"
+    },
+    {
+     "l": "Klass 3",
+     "v": "2 500 kr"
+    },
+    {
+     "l": "Tillägg för bookmatchat par",
+     "v": "2 000 kr"
+    }
+   ],
+   "images": [
+    "/img/krister-slabs.jpg"
+   ]
+  },
+  {
+   "slug": "soffbord-turkisk-valnot",
+   "name": "Soffbord i turkisk valnöt",
+   "category": "mobler",
+   "wood": "Valnöt",
+   "size": "170 × 90 × 47 cm",
+   "fit": "",
+   "descr": "Underrede av 5 300 år gammal svart ek",
+   "price": 25000,
+   "price_text": "",
+   "price_note": "",
+   "buy_online": 1,
+   "stock": 1,
+   "published": 1,
+   "sort": 7,
+   "specs": [],
+   "images": [
+    "/img/m1a.jpg",
+    "/img/m1b.jpg"
+   ]
+  },
+  {
+   "slug": "soffbord-europeisk-valnot",
+   "name": "Soffbord i europeisk valnöt",
+   "category": "mobler",
+   "wood": "Valnöt",
+   "size": "135 × 62 × 57 cm",
+   "fit": "",
+   "descr": "Skiva med naturlig kant",
+   "price": 20000,
+   "price_text": "",
+   "price_note": "",
+   "buy_online": 1,
+   "stock": 1,
+   "published": 1,
+   "sort": 8,
+   "specs": [],
+   "images": [
+    "/img/m2a.jpg",
+    "/img/m2b.jpg"
+   ]
+  },
+  {
+   "slug": "bordsskiva-amerikansk-valnot",
+   "name": "Bordsskiva i amerikansk valnöt",
+   "category": "bordsskivor",
+   "wood": "Valnöt",
+   "size": "250 × 90 × 4 cm",
+   "fit": "",
+   "descr": "Slipad och behandlad med hårdvaxolja i tre omgångar.",
+   "price": null,
+   "price_text": "15 000 kr ex moms",
+   "price_note": "",
+   "buy_online": 0,
+   "stock": 0,
+   "published": 1,
+   "sort": 9,
+   "specs": [],
+   "images": [
+    "/img/top-walnut.jpg"
+   ]
+  },
+  {
+   "slug": "kniv",
+   "name": "Knivämnen",
+   "category": "specialtra",
+   "wood": "",
+   "size": "120 × 40 × 30 mm och större",
+   "fit": "",
+   "descr": "Många olika träslag med vacker ådring och naturliga flammor i virket. Vi har alltid ett lager hemma.",
+   "price": null,
+   "price_text": "100–150 kr st",
+   "price_note": "",
+   "buy_online": 0,
+   "stock": 0,
+   "published": 1,
+   "sort": 10,
+   "specs": [],
+   "images": [
+    "/img/knife.jpg"
+   ]
+  },
+  {
+   "slug": "svarv",
+   "name": "Svarvämnen",
+   "category": "specialtra",
+   "wood": "",
+   "size": "60 mm och tjockare",
+   "fit": "",
+   "descr": "Massor av svarvämnen i butiken, i olika träslag och storlekar.",
+   "price": null,
+   "price_text": "100–600 kr",
+   "price_note": "",
+   "buy_online": 0,
+   "stock": 0,
+   "published": 1,
+   "sort": 11,
+   "specs": [],
+   "images": [
+    "/img/turn.jpg"
+   ]
+  },
+  {
+   "slug": "gitarr",
+   "name": "Gitarrämnen",
+   "category": "specialtra",
+   "wood": "",
+   "size": "På förfrågan",
+   "fit": "",
+   "descr": "Tillsammans med våra leverantörer tar vi fram vackert virke till gitarrbyggare och andra instrumentbyggare.",
+   "price": null,
+   "price_text": "På förfrågan",
+   "price_note": "",
+   "buy_online": 0,
+   "stock": 0,
+   "published": 1,
+   "sort": 12,
+   "specs": [],
+   "images": [
+    "/img/guitar.jpg"
+   ]
+  },
+  {
+   "slug": "burl",
+   "name": "Mappa Burl-plattor",
+   "category": "specialtra",
+   "wood": "Mappa Burl",
+   "size": "17 × 17 × 0,4 cm",
+   "fit": "",
+   "descr": "Tunna, inoljade plattor för väggen. Skärs med vinkelhake och vass mattkniv, och fästs med dubbelhäftande tejp. Priserna är ex moms.",
+   "price": null,
+   "price_text": "Från 50 kr",
+   "price_note": "",
+   "buy_online": 0,
+   "stock": 0,
+   "published": 1,
+   "sort": 13,
+   "specs": [
+    {
+     "l": "10 st",
+     "v": "450 kr"
+    },
+    {
+     "l": "36 st, cirka 1 m²",
+     "v": "1 400 kr"
+    }
+   ],
+   "images": [
+    "/img/tile2.jpg"
+   ]
+  }
+ ],
+ "prices": [
+  {
+   "species": "Acacia",
+   "label": "Okantad europeisk A",
+   "dim": "52 mm",
+   "amount": 30000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Alm",
+   "label": "Svensk okantad AB",
+   "dim": "52 mm",
+   "amount": 28000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Alm",
+   "label": "Svensk okantad AB",
+   "dim": "32 mm",
+   "amount": 28000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Alm",
+   "label": "Okantad vit europeisk bergsalm AB",
+   "dim": "52 mm",
+   "amount": 30000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Alm",
+   "label": "Okantad röd europeisk bergsalm AB",
+   "dim": "52–60 mm",
+   "amount": 35000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Ask",
+   "label": "Okantad AB",
+   "dim": "52 mm",
+   "amount": 25000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Ask",
+   "label": "Kantad AB",
+   "dim": "52 mm",
+   "amount": 28000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Ask",
+   "label": "Okantad AB",
+   "dim": "32 mm",
+   "amount": 22000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Beli",
+   "label": "Kantad FAS/F1",
+   "dim": "",
+   "amount": 45000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Ek",
+   "label": "Kantad europeisk AB",
+   "dim": "52 mm",
+   "amount": 35000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Ek",
+   "label": "Okantad europeisk AB",
+   "dim": "52 mm",
+   "amount": 28000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Ek",
+   "label": "Okantad europeisk AB",
+   "dim": "32 mm",
+   "amount": 25000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Ek",
+   "label": "Bred okantad europeisk, klass 1",
+   "dim": "300 × 50+ × 5 cm",
+   "amount": 4500,
+   "unit": "kr st"
+  },
+  {
+   "species": "Ek",
+   "label": "Bred okantad europeisk, klass 2",
+   "dim": "300 × 50+ × 5 cm",
+   "amount": 3500,
+   "unit": "kr st"
+  },
+  {
+   "species": "Ek",
+   "label": "Bred okantad europeisk, klass 3",
+   "dim": "300 × 50+ × 5 cm",
+   "amount": 2500,
+   "unit": "kr st"
+  },
+  {
+   "species": "Ek",
+   "label": "Tillägg för bookmatchat par",
+   "dim": "",
+   "amount": 2000,
+   "unit": "kr"
+  },
+  {
+   "species": "Körsbär",
+   "label": "Okantad ångad europeisk AB",
+   "dim": "52 mm",
+   "amount": 30000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Körsbär",
+   "label": "Amerikansk Black Cherry, kantad eller okantad",
+   "dim": "",
+   "amount": 35000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Lönn",
+   "label": "Kantad amerikansk FAS/F1",
+   "dim": "52 mm",
+   "amount": 35000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Lönn",
+   "label": "Okantad europeisk AB",
+   "dim": "52 mm",
+   "amount": 30000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Mahogny",
+   "label": "Kantad Sapeli, afrikansk mahogny FAS/F1",
+   "dim": "52 mm",
+   "amount": 35000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Mahogny",
+   "label": "Kantad Santos",
+   "dim": "27 mm",
+   "amount": 45000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Mappa Burl",
+   "label": "Okantad prima",
+   "dim": "52–80 mm",
+   "amount": 45000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Mappa Burl",
+   "label": "Okantad prima",
+   "dim": "35 mm",
+   "amount": 35000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Oliv",
+   "label": "Fasta priser per planka eller trissa",
+   "dim": "",
+   "amount": null,
+   "unit": "På förfrågan"
+  },
+  {
+   "species": "Padouk",
+   "label": "Kantad FAS/F1",
+   "dim": "",
+   "amount": 60000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Pistage",
+   "label": "Okantad",
+   "dim": "52 mm",
+   "amount": 70000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Purple Heart",
+   "label": "Kantad FAS/F1",
+   "dim": "52 mm",
+   "amount": 70000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Päron",
+   "label": "Okantad ångad europeisk",
+   "dim": "52 mm",
+   "amount": 40000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Saman",
+   "label": "Okantad, Monkey Pod",
+   "dim": "52 mm",
+   "amount": 45000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Saman",
+   "label": "Kantad, Monkey Pod",
+   "dim": "52 mm",
+   "amount": 45000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Valnöt",
+   "label": "Kantad peruansk",
+   "dim": "27 mm",
+   "amount": 45000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Valnöt",
+   "label": "Kantad amerikansk FAS/F1",
+   "dim": "52 mm",
+   "amount": 60000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Valnöt",
+   "label": "Okantad amerikansk, bookmatchat par",
+   "dim": "",
+   "amount": 80000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Valnöt",
+   "label": "Okantad europeisk ångad AB",
+   "dim": "55–65 mm",
+   "amount": 45000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Valnöt",
+   "label": "Okantad europeisk ångad",
+   "dim": "32 mm",
+   "amount": 35000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Valnöt",
+   "label": "Okantad europeisk oångad AB",
+   "dim": "55–80 mm",
+   "amount": 45000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Valnöt",
+   "label": "Hyvlad europeisk",
+   "dim": "",
+   "amount": 60000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Valnöt",
+   "label": "Okantad turkisk AB",
+   "dim": "80 mm",
+   "amount": 80000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Valnöt",
+   "label": "Rustik",
+   "dim": "",
+   "amount": 60000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Wenge",
+   "label": "Kantad FAS/F1",
+   "dim": "",
+   "amount": 60000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Zebrano",
+   "label": "Kantad FAS/F1",
+   "dim": "",
+   "amount": 65000,
+   "unit": "kr/m³"
+  },
+  {
+   "species": "Äpple",
+   "label": "Okantad ångad europeisk",
+   "dim": "52 mm",
+   "amount": 40000,
+   "unit": "kr/m³"
+  }
+ ],
+ "stores": [
+  {
+   "name": "Stockholm",
+   "address": "Slipstensvägen 11, Länna",
+   "hours": [
+    "",
+    "",
+    "12.00–18.00",
+    "",
+    "",
+    "",
+    "12.00–16.00"
+   ],
+   "booking": 0
+  },
+  {
+   "name": "Göteborg",
+   "address": "Växthusvägen 5, Mölnlycke",
+   "hours": [
+    "11.00–15.00",
+    "",
+    "",
+    "12.00–16.00",
+    "",
+    "10.00–12.00",
+    ""
+   ],
+   "booking": 0
+  },
+  {
+   "name": "Halmstad",
+   "address": "Smedvägen 10",
+   "hours": [
+    "",
+    "",
+    "16.30–19.00",
+    "",
+    "",
+    "",
+    "11.00–14.00"
+   ],
+   "booking": 0
+  },
+  {
+   "name": "Nävekvarn",
+   "address": "Industrivägen 5",
+   "hours": [
+    "Boka 09–12",
+    "Boka 09–12",
+    "",
+    "Boka 09–12",
+    "",
+    "",
+    ""
+   ],
+   "booking": 1
+  }
+ ],
+ "posts": [
+  {
+   "date": "2026-10-26",
+   "title": "Nya öppettider i Halmstad",
+   "body": "Från och med vecka 44 har vi öppet onsdagar 16.30–19.00 och söndagar 11.00–14.00.",
+   "images": [],
+   "published": 1
+  },
+  {
+   "date": "2026-05-26",
+   "title": "Ny butik utanför Halmstad",
+   "body": "Den 30–31 maj har vi premiär för vår nya butik på Smedvägen 10.",
+   "images": [
+    "/img/halmstad1.jpg",
+    "/img/halmstad2.jpg"
+   ],
+   "published": 1
+  },
+  {
+   "date": "2026-04-28",
+   "title": "Ny butik utanför Göteborg",
+   "body": "Första helgen i maj öppnar vi på Växthusvägen 5 i Mölnlycke.",
+   "images": [
+    "/img/gbg1.jpg",
+    "/img/gbg2.jpg"
+   ],
+   "published": 1
+  },
+  {
+   "date": "2025-08-17",
+   "title": "Peruansk valnöt och Santos mahogny",
+   "body": "Tillbaka från semestern, med lite nyheter i lager. Båda kostar 45 000 kr/m³.",
+   "images": [
+    "/img/peru.jpg",
+    "/img/pallet.jpg"
+   ],
+   "published": 1
+  },
+  {
+   "date": "2025-03-14",
+   "title": "Mappa Burl för väggen",
+   "body": "Tillsammans med vår samarbetspartner i Serbien har vi tagit fram tunna plattor av Mappa Burl.",
+   "images": [
+    "/img/tile1.jpg",
+    "/img/tile2.jpg"
+   ],
+   "published": 1
+  }
+ ],
+ "settings": {
+  "notice": "Jultider. Mellandagsrea i alla butiker 27 december kl. 11–16",
+  "special_title": "Julschema och mellandagsrea",
+  "special_text": "Beställningar går bra under hela perioden. Därefter gäller samma tider som tidigare.",
+  "special_rows": "Göteborg: Stängt 23/12–8/1\nHalmstad: Stängt 23/12–9/1\nStockholm: Stängt 23/12–9/1\nMellandagsrea, alla butiker: 27/12 kl. 11–16"
+ }
+}

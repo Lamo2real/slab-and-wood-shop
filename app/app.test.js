@@ -1,0 +1,182 @@
+// End-to-end checks against a throwaway database and a pretend Stripe. Run: npm test
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import tls from 'node:tls';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const D = mkdtempSync(join(tmpdir(), 'slab-')), P = 4391, SHOP = `localhost:${P}`, ADM = `admin.localhost:${P}`;
+const KEY = 'rk_live_' + 'pretend0001', TKEY = 'rk_test_' + 'pretend0002';
+const ses = new Map(), idem = new Map(); let n = 0, fail = 0, child, stripe, sid = '', pv = '';
+function req(host, path, { method = 'GET', body, cookie, origin, type } = {}) {
+  return new Promise((ok, no) => { const r = http.request({ port: P, host: '127.0.0.1', path, method, headers: { Host: host, ...(cookie ? { Cookie: cookie } : {}), ...(method !== 'GET' && origin !== null ? { Origin: origin || 'http://' + host } : {}), ...(type ? { 'Content-Type': type } : {}) } }, s => { const c = []; s.on('data', d => c.push(d)); s.on('end', () => { const t = Buffer.concat(c).toString(); let j; try { j = JSON.parse(t); } catch {} ok({ code: s.statusCode, h: s.headers, t, j }); }); }); r.on('error', no); r.end(body); });
+}
+const api = (path, method = 'GET', data, o = {}) => req(ADM, '/api/' + path, { method, body: data === undefined ? undefined : JSON.stringify(data), cookie: sid, ...o });
+const page = (p, o = {}) => req(SHOP, p, { cookie: pv, ...o });
+const buy = (slug, pris, over = {}) => page('/kassa/' + slug, { method: 'POST', body: new URLSearchParams({ pris, butik: 'Stockholm', namn: 'Test Kund', telefon: '070-000 00 00', epost: 'kund@example.test', ...over }).toString() });
+const product = async slug => (await api('products')).j.find(p => p.slug === slug);
+const lastSes = () => [...ses.values()].at(-1), local = u => u.replace('http://' + SHOP, '');
+const pass = 'ett-provlosen-123', outbox = () => existsSync(join(D, 'outbox')) ? readdirSync(join(D, 'outbox')).filter(f => f.endsWith('.txt')).sort().map(f => readFileSync(join(D, 'outbox', f), 'utf8')) : [], wait = ms => new Promise(r => setTimeout(r, ms));
+before(async () => {
+  stripe = http.createServer((q, s) => { const c = []; q.on('data', d => c.push(d)); q.on('end', () => {
+    const out = (code, o) => { s.writeHead(code, { 'Content-Type': 'application/json' }); s.end(JSON.stringify(o)); }, b = new URLSearchParams(Buffer.concat(c).toString()), k = q.headers.authorization;
+    if (![KEY, TKEY].some(x => k === 'Bearer ' + x)) return out(401, { error: { message: 'bad key' } });
+    if (fail) return out(500, { error: { message: 'down' } });
+    const m = q.url.match(/^\/v1\/checkout\/sessions(?:\/(\w+)(\/expire)?)?$/); if (!m) return out(404, { error: { message: 'no' } });
+    if (!m[1]) { const i = q.headers['idempotency-key']; if (idem.has(i)) return out(200, idem.get(i)); const id = 'cs_' + ++n, o = { id, url: 'https://checkout.stripe.com/c/' + id, status: 'open', payment_status: 'unpaid', amount_total: +b.get('line_items[0][price_data][unit_amount]'), currency: b.get('line_items[0][price_data][currency]'), client_reference_id: b.get('client_reference_id'), success: b.get('success_url'), cancel: b.get('cancel_url'), exp: +b.get('expires_at') }; ses.set(id, o); idem.set(i, o); return out(200, o); }
+    const o = ses.get(m[1]); if (m[2]) { if (o.status !== 'open') return out(400, { error: { message: 'not open' } }); o.status = 'expired'; } out(200, o);
+  }); }).listen(4392);
+  child = spawn(process.execPath, ['server.js'], { cwd: import.meta.dirname, env: { ...process.env, PORT: P, DATA_DIR: D, STRIPE_API: 'http://127.0.0.1:4392' }, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise(r => child.stdout.on('data', d => String(d).includes('Admin:') && r()));
+});
+after(() => { child.kill(); stripe.close(); stripe.closeAllConnections(); rmSync(D, { recursive: true }); });
+
+test('shop is closed until setup is done', async () => { for (const p of ['/', '/bordsplankor', '/kassa/bookmatch-ek']) { const r = await page(p); assert.equal(r.code, 503); assert.match(r.t, /Vi öppnar snart/); } });
+test('admin and shop are separate addresses', async () => {
+  assert.equal((await req(SHOP, '/api/me')).code, 503); assert.equal((await req('evil.example', '/')).code, 421);
+  for (const p of ['products', 'orders', 'stripe', 'users', 'settings']) assert.equal((await api(p)).code, 401, p);
+  assert.equal((await api('upload', 'POST', {})).code, 401);
+  for (const p of ['/../data/first-login.json', '/%2e%2e/data/shop.db', '/uploads/..%2fsecret.key', '/uploads/../first-login.json', '/server.js']) assert.equal((await req(ADM, p)).code, 404, p);
+});
+test('first-time setup works once', async () => {
+  const f = { username: 'admin', email: 'Agare@example.test', password: pass };
+  assert.equal((await api('start')).j.setup, true); for (const bad of [{ password: 'kort' }, { email: 'x' }, { email: 'a@b.se\r\nBcc: c@d.se' }, { username: '' }]) assert.equal((await api('setup', 'POST', { ...f, ...bad })).code, 400);
+  const r = await Promise.all([api('setup', 'POST', f), api('setup', 'POST', { ...f, username: 'tjuv', email: 't@example.test' })]); assert.deepEqual(r.map(x => x.code).sort(), [200, 403]); assert.equal((await api('start')).j.setup, false);
+});
+test('login', async () => {
+  assert.equal((await api('login', 'POST', { username: 'admin', password: 'fel' })).code, 401);
+  const r = await api('login', 'POST', { username: 'Admin', password: pass }); assert.equal(r.code, 200); const c = r.h['set-cookie'][0]; assert.match(c, /HttpOnly; SameSite=Strict/); assert.doesNotMatch(c, /Domain/); sid = c.split(';')[0];
+  assert.equal((await api('me')).j.username, 'admin'); assert.equal((await api('products', 'POST', {}, { origin: 'http://' + SHOP })).code, 403); assert.equal((await api('products', 'POST', {}, { origin: null })).code, 403);
+  for (let i = 0; i < 5; i++) await api('login', 'POST', { username: 'gissa', password: 'x' }); assert.equal((await api('login', 'POST', { username: 'gissa', password: 'x' })).code, 429);
+});
+test('private preview shows the closed shop', async () => { const u = local((await api('preview', 'POST', {})).j.url); const r = await req(SHOP, u); pv = r.h['set-cookie'][0].split(';')[0]; const h = await page('/'); assert.equal(h.code, 200); assert.match(h.t, /Förhandsvisning/); assert.equal((await req(SHOP, '/forhandsvisa?t=9999999999999.x')).code, 403); });
+test('all pages render with no leftovers', async () => { for (const p of ['/', '/sortiment', '/bordsplankor', '/specialtra', '/mobler', '/prislista', '/aktuellt', '/kundgalleri', '/butiker', '/om-oss', '/kontakt', '/meny', ...(await api('products')).j.map(x => '/produkt/' + x.slug)]) { const r = await page(p); assert.equal(r.code, 200, p); assert.doesNotMatch(r.t, /\{\{|undefined|NaN|\[object|>null/, p); for (const b of r.t.match(/<(a|button) [^>]*class="btn[^>]*>/g) || []) assert.ok(r.t.includes(b + '<svg class="wi'), p + b); } });
+test('product create, edit, hide, delete', async () => {
+  const b = { name: 'Ek <script>alert(1)</script> åäö', category: 'bordsplankor', wood: 'Ek', size: '1', fit: '', descr: '"x"', price: '5000', price_text: '', price_note: '', buy_online: 1, stock: 2, published: 1, sort: 1, specs: [{ l: 'Kant', v: 'Rå' }], images: ['/img/hero.jpg'] };
+  const c = (await api('products', 'POST', b)).j; assert.ok(c.slug); let r = await page('/bordsplankor'); assert.ok(r.t.includes('/produkt/' + c.slug)); assert.doesNotMatch(r.t, /<script>alert/);
+  const u = await api('products/' + c.id, 'PUT', { ...c, price: 6100 }); assert.equal(u.code, 200); assert.match((await page('/produkt/' + c.slug)).t, /6&nbsp;100/);
+  assert.equal((await api('products/' + c.id, 'PUT', { ...c, price: 1 })).code, 409);
+  for (const bad of [{ price: -1 }, { price: '1,5' }, { price: '' }, { stock: '' }, { name: '' }, { category: 'x' }, { images: ['https://evil.example/a.jpg'] }]) assert.equal((await api('products', 'POST', { ...b, ...bad })).code, 400, JSON.stringify(bad));
+  const hid = (await api('products/' + c.id, 'PUT', { ...u.j, published: 0 })).j; assert.equal((await page('/produkt/' + c.slug)).code, 404); assert.equal(hid.published, 0);
+  assert.equal((await api('products/' + c.id, 'DELETE')).code, 200); assert.equal((await api('products/' + c.id, 'DELETE')).code, 404);
+});
+test('prices, hours, news and notices reach the shop', async () => {
+  const p = (await api('prices')).j[0]; await api('prices/' + p.id, 'PUT', { ...p, amount: 98765 }); assert.match((await page('/prislista')).t, /98&nbsp;765/);
+  const s = (await api('stores')).j[0]; s.hours[0] = '07–23'; assert.equal((await api('stores/' + s.id, 'PUT', s)).code, 200); assert.match((await page('/butiker')).t, /07–23/);
+  await api('posts', 'POST', { date: '2026-12-24', title: 'Provnyhet', body: 'Hej\n\nDu', images: [], published: 1 }); assert.match((await page('/aktuellt')).t, /Provnyhet/);
+  await api('settings', 'PUT', { notice: 'Provrad', site_open: '1', stripe_key: 'x' }); assert.match((await page('/')).t, /Provrad/); assert.equal((await page('/', { cookie: '' })).code, 503); assert.ok(!('stripe_key' in (await api('settings')).j));
+});
+test('image upload checks the real content', async () => { const up = b => req(ADM, '/api/upload', { method: 'POST', body: b, cookie: sid }); assert.equal((await up('<svg onload=alert(1)>')).code, 400); const r = await up(readFileSync(import.meta.dirname + '/public/img/hero.jpg')); assert.equal(r.code, 200); assert.equal((await page(r.j.url)).h['content-type'], 'image/jpeg'); });
+test('Stripe setup gates the opening', async () => {
+  assert.equal((await api('stripe', 'PUT', { open: true })).code, 400);
+  for (const k of ['pk_live_abcdefghijk', 'sk_live_abcdefghijk', 'hej', 'rk_live_wrongwrong']) assert.equal((await api('stripe', 'POST', { key: k, password: pass })).code, 400, k);
+  assert.equal((await api('stripe', 'POST', { key: KEY, password: 'fel' })).code, 400);
+  let r = await api('stripe', 'POST', { key: TKEY, password: pass }); assert.equal(r.code, 200); assert.equal(r.j.mode, 'test'); assert.equal(lastSes().status, 'expired');
+  assert.ok(!r.t.includes(TKEY)); assert.ok(!readFileSync(join(D, 'shop.db')).includes(TKEY)); 
+});
+test('test orders never touch stock', async () => { const a = await product('bookmatch-ek'); const r = await buy('bookmatch-ek', a.price); assert.equal(r.code, 303); const s = lastSes(); s.status = 'complete'; s.payment_status = 'paid'; assert.match((await page(local(s.success))).t, /inga pengar har dragits/); assert.equal((await product('bookmatch-ek')).stock, a.stock); });
+test('live: connect, open, buy', async () => {
+  assert.equal((await api('stripe', 'POST', { key: KEY, password: pass })).j.mode, 'live'); assert.equal((await page('/', { cookie: '' })).code, 503); assert.equal((await api('stripe', 'PUT', { open: true })).j.open, true); assert.equal((await page('/', { cookie: '' })).code, 200); pv = '';
+  const a = await product('bookmatch-ek'); assert.equal((await buy('bookmatch-ek', 1)).code, 409); assert.equal((await buy('bookmatch-ek', a.price, { epost: 'x' })).code, 400); assert.equal((await buy('bookmatch-ek', a.price, { butik: 'Mars' })).code, 400);
+  const rs = await Promise.all(Array.from({ length: a.stock + 3 }, () => buy('bookmatch-ek', a.price))); assert.equal(rs.filter(r => r.code === 303).length, a.stock); assert.equal((await product('bookmatch-ek')).stock, 0); assert.match((await page('/bordsplankor')).t, /Såld/);
+  const s = lastSes(); assert.equal(s.amount_total, a.price * 100); assert.ok(s.exp * 1000 - Date.now() > 18e5);
+  assert.match((await page(local(s.success))).t, /Vi väntar på betalningen/); // returning is not proof of payment
+  s.status = 'complete'; s.payment_status = 'paid'; assert.match((await page(local(s.success))).t, /Tack för din beställning/); const o = (await api('orders')).j.find(x => x.ref === s.client_reference_id); assert.equal(o.paid, 1); assert.equal(o.status, 'Ny'); assert.ok(!('token' in o));
+  assert.match((await page(local(s.cancel))).t, /Tack för din beställning/); assert.equal((await page(local(s.success).replace(/t=.*/, 't=x'))).code, 404);
+  await api('orders/' + o.id, 'PUT', { status: 'Avbruten' }); assert.equal((await product('bookmatch-ek')).stock, 1); await api('orders/' + o.id, 'PUT', { status: 'Ny' }); assert.equal((await product('bookmatch-ek')).stock, 0);
+});
+test('cancelled and failed payments give the plank back', async () => {
+  const a = await product('trissa-i-alm'); await buy('trissa-i-alm', a.price); assert.equal((await product('trissa-i-alm')).stock, a.stock - 1); const s = lastSes(); assert.match((await page(local(s.cancel))).t, /Köpet avbröts/); await page(local(s.cancel)); assert.equal((await product('trissa-i-alm')).stock, a.stock);
+  const o = (await api('orders')).j.find(x => x.ref === s.client_reference_id); assert.equal(o.status, 'Avbruten');
+  fail = 1; const r = await buy('trissa-i-alm', a.price); fail = 0; assert.equal(r.code, 502); assert.match(r.t, /Inga pengar har dragits/);
+});
+test('questions and hidden trap field', async () => { const q = x => page('/fraga', { method: 'POST', body: new URLSearchParams({ namn: 'A', epost: 'a@example.test', meddelande: 'Hej', ...x }).toString() }); const c = (await api('orders')).j.length; await q({ webb: 'spam' }); assert.equal((await api('orders')).j.length, c); assert.equal((await q({})).code, 303); assert.equal((await api('orders')).j.length, c + 1); assert.equal((await q({ epost: 'x' })).code, 400); });
+test('forgotten password', async () => {
+  const f = email => api('forgot', 'POST', { email }, { cookie: '' }); const a = await f('ingen@example.test'); await wait(50); assert.equal(outbox().length, 0); const b = await f('AGARE@example.test'); assert.equal(a.t, b.t); assert.equal(a.code, b.code); await wait(80); assert.equal(outbox().length, 1);
+  const tok = m => m.match(/#\/losenord\/([\w-]+)/)[1], t1 = tok(outbox()[0]); assert.ok(outbox()[0].includes(`http://${ADM}/#/losenord/`)); assert.ok(!readFileSync(join(D, 'shop.db-wal')).includes(t1));
+  await f('agare@example.test'); await wait(80); const t2 = tok(outbox()[1]), reset = (token, password) => api('reset', 'POST', { token, password }, { cookie: '' });
+  assert.equal((await reset(t1, 'nytt-losenord-1')).code, 400); assert.equal((await reset(t2, 'kort')).code, 400); assert.equal((await reset('x', 'nytt-losenord-1')).code, 400);
+  const r = await reset(t2, 'nytt-losenord-1'); assert.equal(r.code, 200); assert.equal((await api('me')).code, 401); assert.equal((await reset(t2, 'nytt-losenord-2')).code, 400); // old logins end, link is used up
+  sid = r.h['set-cookie'][0].split(';')[0]; assert.equal((await api('me')).code, 200); assert.equal((await api('login', 'POST', { username: 'admin', password: pass })).code, 401); assert.equal((await api('login', 'POST', { username: 'agare@example.test', password: 'nytt-losenord-1' })).code, 200);
+  await f('agare@example.test'); assert.equal((await f('agare@example.test')).code, 429);
+});
+test('colleagues choose their own password', async () => {
+  assert.equal((await api('users', 'POST', { username: 'x', email: 'agare@example.test' })).code, 400); assert.equal((await api('users', 'POST', { username: 'ADMIN', email: 'n@example.test' })).code, 400);
+  const r = await api('users', 'POST', { username: 'butik', email: 'butik@example.test' }); assert.equal(r.j.sent, false); const token = r.j.url.split('/').pop(); assert.equal((await api('link', 'POST', { token }, { cookie: '' })).j.username, 'butik');
+  const l = await api('reset', 'POST', { token, password: 'ett-langt-losen' }, { cookie: '' }), c = l.h['set-cookie'][0].split(';')[0], id = l.j.id; assert.equal((await api('me', 'GET', undefined, { cookie: c })).code, 200);
+  assert.equal((await api('email', 'POST', { email: 'agare@example.test', password: 'ett-langt-losen' }, { cookie: c })).code, 400); assert.equal((await api('email', 'POST', { email: 'ny@example.test', password: 'fel' }, { cookie: c })).code, 400); assert.equal((await api('email', 'POST', { email: 'ny@example.test', password: 'ett-langt-losen' }, { cookie: c })).code, 200);
+  assert.ok((await api('users/' + id, 'POST', {})).j.url); await api('users/' + id, 'DELETE'); assert.equal((await api('me', 'GET', undefined, { cookie: c })).code, 401); const me = (await api('me')).j; assert.equal((await api('users/' + me.id, 'DELETE')).code, 400); await api('logout', 'POST', {}); assert.equal((await api('me')).code, 401);
+});
+const mails = to => outbox().filter(m => m.startsWith('Till: ' + to + '\n')), post = (p, b, o = {}) => page(p, { method: 'POST', body: new URLSearchParams(b).toString(), ...o }), until = async f => { for (let i = 0; i < 60; i++) { if (await f()) return; await wait(50); } throw Error('timeout ' + f); };
+let hello;
+test('wood list and templates', async () => {
+  sid = (await api('login', 'POST', { username: 'admin', password: 'nytt-losenord-1' })).h['set-cookie'][0].split(';')[0];
+  const n = (await api('woods')).j.length; assert.ok(n > 15); const r = (await api('woods', 'POST', { name: 'Björk' })).j; assert.equal(r.length, n + 1); assert.equal((await api('woods', 'POST', { name: 'björk' })).j.length, n + 1); assert.equal((await api('woods/' + r.find(w => w.name === 'Björk').id, 'DELETE')).j.length, n); assert.equal((await api('woods', 'POST', { name: '' })).code, 400);
+  const p = await product('bookmatch-ek'), t = (await api('templates', 'POST', { name: 'Min mall', from: p.id })).j.at(-1); assert.equal(t.data.price, p.price); assert.ok(!t.data.images); assert.ok((await api('templates')).j.length >= 5); await api('templates/' + t.id, 'DELETE');
+});
+test('discount codes', async () => {
+  const mk = x => api('discounts', 'POST', { code: 'host15', kind: 'percent', value: 15, max_uses: 1, active: 1, ...x }); const d = (await mk({})).j; assert.ok(d.id);
+  for (const bad of [{ code: 'HOST15' }, { code: 'a b' }, { code: 'X1Y', value: 0 }, { code: 'X1Y', value: 95 }, { code: 'X1Y', max_uses: 0 }, { code: 'X1Y', starts: '2026-05-10', ends: '2026-05-01' }, { code: 'X1Y', ends: '2026-02-31' }]) assert.equal((await mk(bad)).code, 400, JSON.stringify(bad));
+  await mk({ code: 'GAMMAL', starts: '2020-01-01', ends: '2020-02-01' }); await mk({ code: 'FRAMTID', starts: '2090-01-01' }); await mk({ code: 'AVSTANGD', active: 0 }); await mk({ code: 'STOR', kind: 'amount', value: 90000 });
+  const a = await product('trissa-i-alm'), pris = a.price * .85, s = 'trissa-i-alm'; await api('products/' + a.id, 'PUT', { ...a, stock: 3 });
+  let r = await buy(s, a.price, { kod: ' Host15 ', anvand: '1', namn: '' }); assert.equal(r.code, 200); assert.match(r.t, /Koden är inlagd/); assert.ok(r.t.includes(`name="pris" value="${pris}"`)); assert.match(r.h['set-cookie'][0], /^kod=HOST15; HttpOnly/);
+  for (const [k, m] of [['GAMMAL', /har gått ut/], ['FRAMTID', /börjar gälla/], ['AVSTANGD', /finns inte/], ['NEJ', /finns inte/], ['STOR', /gäller köp över/]]) { r = await buy(s, a.price, { kod: k }); assert.equal(r.code, 400, k); assert.match(r.t, m); }
+  assert.equal((await buy(s, a.price, { kod: 'HOST15' })).code, 409); assert.equal((await buy(s, 5, { kod: 'HOST15' })).code, 409); assert.equal((await buy(s, pris)).code, 409);
+  const two = await Promise.all([buy(s, pris, { kod: 'HOST15' }), buy(s, pris, { kod: 'HOST15' })]); assert.equal(two.filter(x => x.code === 303).length, 1); const x = lastSes(); assert.equal(x.amount_total, pris * 100); assert.equal((await api('discounts')).j.find(q => q.id === d.id).used, 1);
+  await page(local(x.cancel)); assert.equal((await api('discounts')).j.find(q => q.id === d.id).used, 0); assert.equal((await buy(s, pris, { kod: 'HOST15' })).code, 303); const y = lastSes(); y.status = 'complete'; y.payment_status = 'paid'; await page(local(y.success)); const o = (await api('orders')).j.find(q => q.ref === y.client_reference_id); assert.equal(o.discount, a.price - pris); assert.equal(o.discount_code, 'HOST15'); assert.equal(o.paid, 1);
+  assert.equal((await buy(s, a.price, { kod: 'HOST15', visatfel: 'HOST15' })).code, 303); await page(local(lastSes().cancel)); assert.match((await page('/', { cookie: 'kod=STOR' })).t, /Din rabattkod/);
+});
+test('sign-up, personal code, first order only', async () => {
+  assert.match((await page('/')).t, /class="pop" hidden/); assert.doesNotMatch((await page('/kassa/trissa-i-alm')).t, /class="pop"/); assert.match((await page('/om-oss')).t, /href="\/nyhetsbrev"/);
+  assert.equal((await post('/nyhetsbrev', { epost: 'x' })).code, 400); await post('/nyhetsbrev', { epost: 'bot@example.test', webb: 'x' }); await post('/nyhetsbrev', { epost: 'Anna@example.test' }); await until(() => mails('anna@example.test').length === 1); assert.equal(mails('bot@example.test').length, 0);
+  const t = new URL(mails('anna@example.test')[0].match(/http\S+bekrafta\S+/)[0]).searchParams.get('t'); assert.match((await page('/bekrafta?t=' + t)).t, /Ett klick kvar/); assert.equal((await api('subscribers')).j[0].status, 'pending'); // opening the link is not enough
+  assert.equal((await post('/bekrafta', { t: t.replace(/^\d+/, '999') })).code, 404); const r = await post('/bekrafta', { t }); hello = r.t.match(/<b>(HEJ-\w+)<\/b>/)[1]; assert.match(r.h['set-cookie'][0], new RegExp(hello)); await until(() => mails('anna@example.test').length === 2); assert.ok(mails('anna@example.test')[1].includes('DIN RABATTKOD: ' + hello));
+  assert.ok((await post('/bekrafta', { t })).t.includes(hello)); assert.equal(mails('anna@example.test').length, 2); assert.ok(!(await api('discounts')).j.some(d => d.code === hello));
+  const a = await product('trissa-i-alm'); assert.equal((await buy('trissa-i-alm', a.price * .9, { kod: hello })).code, 400); assert.equal((await buy('trissa-i-alm', a.price * .9, { kod: hello, epost: 'anna@example.test' })).code, 303); await page(local(lastSes().cancel)); // kund@ has already bought something
+});
+test('campaigns reach each active subscriber once', async () => {
+  const d = (await api('discounts', 'POST', { code: 'JUL20', kind: 'percent', value: 20, active: 1 })).j, b = { subject: 'God jul', heading: 'God <b>jul</b>', body: 'Hej\n\nPå er', image: '/img/hero.jpg', discount_id: d.id, link: 'bordsplankor', button: '', products: 1 };
+  for (const e of ['bo', 'cia', 'dan']) { await post('/nyhetsbrev', { epost: e + '@example.test' }); await until(() => mails(e + '@example.test').length); if (e !== 'dan') await post('/bekrafta', { t: new URL(mails(e + '@example.test')[0].match(/http\S+bekrafta\S+/)[0]).searchParams.get('t') }); }
+  const pv = (await api('campaigns/preview', 'POST', b)).j.html; assert.ok(pv.includes('JUL20') && pv.includes('20 % rabatt') && !pv.includes('<b>jul')); assert.equal((await api('campaigns', 'POST', { ...b, image: 'https://evil.example/x.png' })).code, 400);
+  const id = (await api('campaigns', 'POST', b)).j.id; await api(`campaigns/${id}/test`, 'POST', {}); await until(() => mails('agare@example.test').some(m => m.includes('Ämne: Test: God jul')));
+  const bo = (await api('subscribers')).j.find(s => s.email === 'bo@example.test'), seenBy = e => mails(e + '@example.test').filter(m => m.includes('Ämne: God jul'));
+  assert.equal((await api(`campaigns/${id}/send`, 'POST', { version: 9 })).code, 409); const rs = await Promise.all([1, 2].map(() => api(`campaigns/${id}/send`, 'POST', { version: 1 }))); assert.deepEqual(rs.map(r => r.code).sort(), [200, 409]);
+  await until(async () => (await api('campaigns')).j[0].status === 'Skickad'); for (const e of ['anna', 'bo', 'cia']) assert.equal(seenBy(e).length, 1, e); assert.equal(seenBy('dan').length, 0); assert.equal((await api('campaigns')).j[0].sent, 3); assert.equal((await api('campaigns/' + id, 'PUT', { ...b, version: 1 })).code, 400);
+  const m = seenBy('bo')[0]; assert.ok(m.includes('DIN RABATTKOD: JUL20') && m.includes('?kod=JUL20')); const u = m.match(/http\S+avsluta\S+/)[0]; await page(local(u)); assert.equal((await api('subscribers')).j.find(s => s.id === bo.id).status, 'active');
+  assert.equal((await req(SHOP, local(u), { method: 'POST', body: 'List-Unsubscribe=One-Click', origin: null })).code, 303); assert.equal((await api('subscribers')).j.find(s => s.id === bo.id).status, 'left'); assert.equal((await req(SHOP, '/avsluta?t=1.x', { method: 'POST', origin: null })).code, 403);
+  await api('welcome', 'PUT', { on: true, kind: 'percent', value: 10, daily: 4 }); const id2 = (await api('campaigns', 'POST', { ...b, subject: 'Nr 2' })).j.id; await api(`campaigns/${id2}/send`, 'POST', { version: 1 }); await wait(300); const c2 = (await api('campaigns')).j[0]; assert.equal(c2.status, 'Skickas'); assert.equal(c2.sent, 1); assert.equal(mails('bo@example.test').filter(x => x.includes('Nr 2')).length, 0); // daily limit
+  await api(`campaigns/${id2}/pause`, 'POST', {}); await api('welcome', 'PUT', { on: true, kind: 'percent', value: 10, daily: 400 }); await api(`campaigns/${id2}/resume`, 'POST', {}); await until(async () => (await api('campaigns')).j[0].status === 'Skickad'); assert.equal((await api('campaigns')).j[0].sent, 2);
+  await api('subscribers/' + (await api('subscribers')).j.find(s => s.email === 'anna@example.test').id, 'DELETE'); assert.match((await buy('trissa-i-alm', 1, { kod: hello })).t, /finns inte/);
+  assert.equal((await api('campaigns', 'GET', undefined, { cookie: '' })).code, 401);
+});
+test('the top bar buys the product being viewed', async () => {
+  const bar = async u => (await page(u)).t.match(/<header[\s\S]*?<\/header>/)[0], p = await product('trissa-i-alm'); await api('products/' + p.id, 'PUT', { ...p, stock: 1, soon: 0 });
+  let h = await bar('/produkt/trissa-i-alm'); assert.equal(h.split('href="/kassa/trissa-i-alm"').length, 3); assert.match(h, /Köp nu<\/a>/); assert.ok(!h.includes('planka'));
+  await api('products/' + p.id, 'PUT', { ...(await product('trissa-i-alm')), stock: 0 }); h = await bar('/produkt/trissa-i-alm'); assert.ok(!h.includes('/kassa/')); assert.match(h, /href="\/bordsplankor"/);
+  assert.ok(!(await bar('/bordsplankor')).includes('/kassa/')); assert.match(await bar('/meny'), /class="menu" href="\/">Stäng/);
+});
+test('coming soon: band, one email when it is back', async () => {
+  let a = await product('trissa-i-mappa-burl'); a = (await api('products/' + a.id, 'PUT', { ...a, stock: 0, soon: 1, soon_text: 'Snart <tillbaka>' })).j; const l = await page('/bordsplankor'); assert.ok(l.t.includes('class="band">Snart &#60;tillbaka&#62;')); assert.ok(l.t.includes('/produkt/trissa-i-mappa-burl#bevaka')); assert.equal((await page('/kassa/trissa-i-mappa-burl')).code, 303);
+  const w = e => post('/bevaka', { produkt: a.id, epost: e }); await w('eva@example.test'); await w('EVA@example.test'); await post('/bevaka', { produkt: (await product('trissa-i-alm')).id, epost: 'eva@example.test' }); assert.deepEqual((await api('waits')).j, { [a.id]: 1 });
+  await api('products/' + a.id, 'PUT', { ...a, stock: 1 }); await until(() => mails('eva@example.test').length); await wait(100); assert.equal(mails('eva@example.test').length, 1); assert.match(mails('eva@example.test')[0], /finns igen/); assert.deepEqual((await api('waits')).j, {}); assert.doesNotMatch((await page('/bordsplankor')).t, /class="band"/);
+});
+test('on a real domain setup needs the private link, and links expire', () => {
+  const E = mkdtempSync(join(tmpdir(), 'slab-')); try {
+    const out = execFileSync(process.execPath, ['--input-type=module', '-e', `
+      const { api } = await import(${JSON.stringify(import.meta.dirname + '/admin.js')}), { run } = await import(${JSON.stringify(import.meta.dirname + '/db.js')}), fs = await import('node:fs');
+      const c = (p, b, ck = '') => api({ method: b ? 'POST' : 'GET', headers: { cookie: ck } }, p, b || {}, true), f = { username: 'a', email: 'a@example.test', password: 'ett-langt-losen' }, file = process.env.DATA_DIR + '/setup-link.txt', code = fs.readFileSync(file, 'utf8').trim().split('/').pop(), R = [];
+      R.push((await c('start')).body.needLink, (await c('setup', f)).code, (await c('setup', { ...f, code: 'x' })).code); const ok = await c('setup', { ...f, code }); R.push(ok.headers['Set-Cookie'].includes('; Secure'), fs.existsSync(file), (await c('setup', { ...f, code })).code);
+      const u = await c('users', { username: 'b', email: 'b@example.test' }, ok.headers['Set-Cookie'].split(';')[0]); R.push(u.body.url.startsWith('https://admin.example.test/#/losenord/')); run('UPDATE links SET expires=1'); R.push((await c('link', { token: u.body.url.split('/').pop() })).code); console.log('R' + JSON.stringify(R));`], { env: { ...process.env, DATA_DIR: E, HTTPS: '1', SHOP_HOST: 'example.test', ADMIN_HOST: 'admin.example.test' } }).toString();
+    assert.equal(out.split('\n').find(l => l.startsWith('R')), 'R[true,403,403,true,false,403,true,400]');
+  } finally { rmSync(E, { recursive: true }); }
+});
+test('mail goes out over an encrypted connection', async () => {
+  const E = mkdtempSync(join(tmpdir(), 'slab-')), k = join(E, 'k.pem'), c = join(E, 'c.pem'); execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', k, '-out', c, '-days', '2', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'], { stdio: 'ignore' });
+  let log = '', data = false; const srv = tls.createServer({ key: readFileSync(k), cert: readFileSync(c) }, s => { s.on('error', () => {}); s.write('220 hej\r\n'); s.on('data', d => { log += d; if (data) { if (log.endsWith('\r\n.\r\n')) { data = false; s.write('250 ok\r\n'); } } else if (/^EHLO/.test(d)) s.write('250-localhost\r\n250 AUTH PLAIN\r\n'); else if (/^AUTH/.test(d)) s.write('235 ok\r\n'); else if (/^DATA/.test(d)) { data = true; s.write('354 go\r\n'); } else if (/^QUIT/.test(d)) s.end('221 bye\r\n'); else s.write('250 ok\r\n'); }); });
+  await new Promise(r => srv.listen(0, r)); const go = extra => new Promise(ok => { const p = spawn(process.execPath, ['--input-type=module', '-e', `const { sendMail } = await import(${JSON.stringify(import.meta.dirname + '/mail.js')}); try { await sendMail('till@example.test', 'Lösenord', 'Välj här åäö'); console.log('SENT'); } catch (e) { console.log('FAIL'); }`], { env: { ...process.env, DATA_DIR: E, SMTP_HOST: 'localhost', SMTP_PORT: srv.address().port, SMTP_USER: 'fran@example.test', SMTP_PASS: 'prov', ...extra } }); let o = ''; p.stdout.on('data', d => o += d); p.on('close', () => ok(o.trim())); });
+  try { assert.equal(await go({ NODE_EXTRA_CA_CERTS: c }), 'SENT'); assert.match(log, /RCPT TO:<till@example\.test>/); assert.ok(Buffer.from(log.split('base64\r\n\r\n')[1].split('\r\n.')[0], 'base64').toString().includes('Välj här åäö')); log = ''; assert.equal(await go({}), 'FAIL'); assert.doesNotMatch(log, /AUTH/); } finally { srv.close(); rmSync(E, { recursive: true }); }
+});
