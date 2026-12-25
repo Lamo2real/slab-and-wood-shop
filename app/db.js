@@ -46,7 +46,7 @@ if (!get('SELECT 1 FROM settings')) tx(() => {
 const column = (t, c, def) => { if (!db.prepare(`PRAGMA table_info(${t})`).all().some(x => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`); };
 column('products', 'soon', 'INTEGER NOT NULL DEFAULT 0');
 column('products', 'soon_text', "TEXT NOT NULL DEFAULT 'Kommer snart igen'");
-column('orders', 'discount_id', 'INTEGER'); column('orders', 'discount_code', "TEXT NOT NULL DEFAULT ''"); column('orders', 'discount', 'INTEGER NOT NULL DEFAULT 0');
+column('orders', 'discount_id', 'INTEGER'); column('orders', 'discount_code', "TEXT NOT NULL DEFAULT ''"); column('orders', 'discount', 'INTEGER NOT NULL DEFAULT 0'); column('orders', 'rea', 'INTEGER NOT NULL DEFAULT 0');
 column('orders', 'wood', "TEXT NOT NULL DEFAULT ''"); column('orders', 'category', "TEXT NOT NULL DEFAULT ''"); column('orders', 'hidden', 'INTEGER NOT NULL DEFAULT 0');
 column('products', 'created', "TEXT NOT NULL DEFAULT ''"); // unknown for products added before this column
 db.exec("UPDATE orders SET wood=p.wood,category=p.category FROM products p WHERE p.id=orders.product_id AND orders.kind='order' AND orders.category=''"); // older orders get what the product says today

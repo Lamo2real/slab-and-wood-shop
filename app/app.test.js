@@ -155,6 +155,30 @@ test('campaigns reach each active subscriber once', async () => {
   await api('subscribers/' + (await api('subscribers')).j.find(s => s.email === 'anna@example.test').id, 'DELETE'); assert.match((await buy('trissa-i-alm', 1, { kod: hello })).t, /finns inte/);
   assert.equal((await api('campaigns', 'GET', undefined, { cookie: '' })).code, 401);
 });
+test('sale prices on one, several or all products', async () => {
+  const a = await product('bookmatch-europeisk-valnot'), b = await product('soffbord-europeisk-valnot'), mk = x => api('sales', 'POST', { products: [a.id], kind: 'price', value: 10900, active: 1, ...x }), fmt = n => String(n).replace(/\B(?=(\d{3})+$)/g, '&nbsp;') + '&nbsp;kr', url = '/produkt/' + a.slug;
+  assert.equal((await req(ADM, '/api/sales')).code, 401);
+  for (const bad of [{ products: [] }, { products: [99999] }, { value: a.price }, { value: 0 }, { value: 2 }, { products: [a.id, b.id] }, { everything: 1 }, { kind: 'percent', value: 95 }, { kind: 'amount', value: a.price }, { ends: '2020-01-01' }, { starts: '2026-02-31' }]) assert.equal((await mk(bad)).code, 400, JSON.stringify(bad));
+  assert.doesNotMatch((await page(url)).t, /class="rea/); const off = (await mk({ active: 0 })).j.id, future = (await mk({ starts: '2090-01-01' })).j.id, past = (await mk({ starts: '2020-01-01', ends: '2020-02-01', active: 0 })).j.id; assert.doesNotMatch((await page(url)).t, /class="rea/);
+  // one product with a price of its own: old price struck through, new price in the button, checkout and payment
+  const one = (await mk({})).j.id, t = (await page(url)).t; assert.ok(t.includes(`30-dagarspris <s>${fmt(a.price)}</s>`)); assert.ok(t.includes(`Nu </span>${fmt(10900)}</b>`)); assert.match((await page('/bordsplankor')).t, /class="rea"/);
+  assert.equal((await buy(a.slug, a.price)).code, 409); assert.equal((await buy(a.slug, 10900)).code, 303); const s = lastSes(); assert.equal(s.amount_total, 1090000); s.status = 'complete'; s.payment_status = 'paid'; await page(local(s.success));
+  const o = (await api('orders')).j.find(x => x.ref === s.client_reference_id); assert.equal(o.amount, 10900); assert.equal(o.rea, a.price - 10900); assert.doesNotMatch((await page(url)).t, /class="rea/); await api('orders/' + o.id, 'PUT', { status: 'Avbruten' });
+  // a code is taken off the sale price, and the lowest of several sales wins
+  await api('discounts', 'POST', { code: 'REAKOD', kind: 'percent', value: 10, active: 1 }); assert.equal((await buy(a.slug, 9810, { kod: 'REAKOD' })).code, 303); assert.equal(lastSes().amount_total, 981000); await page(local(lastSes().cancel));
+  const every = (await mk({ everything: 1, kind: 'percent', value: 10 })).j.id; assert.equal((await product(a.slug)).now.price, 10900); assert.equal((await product(b.slug)).now.price, b.price * .9); assert.equal((await product('breda-ekplankor')).now, null);
+  // editing needs the latest version; ending the sale restores the ordinary price
+  const row = (await api('sales')).j.find(x => x.id === every); assert.equal((await api('sales/' + every, 'PUT', { ...row, value: 20 })).code, 200); assert.equal((await api('sales/' + every, 'PUT', { ...row, value: 30 })).code, 409); assert.equal((await product(b.slug)).now.price, b.price * .8);
+  for (const id of [one, every, off, future, past]) assert.equal((await api('sales/' + id, 'DELETE')).code, 200); assert.equal((await product(a.slug)).now, null); assert.equal((await buy(a.slug, 10900)).code, 409);
+  // 30-day rule: it was just sold for 10 900, so a new sale at 12 000 may not be shown as a reduction, while 9 000 is measured from 10 900
+  const again = (await mk({ value: 12000 })).j.id; assert.doesNotMatch((await page(url)).t, /class="rea/); assert.match((await page('/kassa/' + a.slug)).t, new RegExp(fmt(12000))); await api('sales/' + again, 'DELETE');
+  const deep = (await mk({ value: 9000 })).j.id; assert.ok((await page(url)).t.includes(`<s>${fmt(10900)}</s>`)); await api('sales/' + deep, 'DELETE');
+  // a sale can always be switched off, may not already be over, and a deleted product never passes its sale on to the next one
+  const x = (await mk({ active: 1 })).j.id, now = await product(a.slug); await api('products/' + a.id, 'PUT', { ...now, price: 10500 }); const sx = (await api('sales')).j.find(q => q.id === x); assert.equal((await api('sales/' + x, 'PUT', sx)).code, 400); assert.equal((await api('sales/' + x, 'PUT', { ...sx, active: 0 })).code, 200); await api('sales/' + x, 'DELETE'); await api('products/' + a.id, 'PUT', { ...await product(a.slug), price: a.price });
+  assert.equal((await mk({ starts: '2020-01-01', ends: '2020-02-01' })).code, 400); assert.equal((await mk({ everything: 1, kind: 'amount', value: 900000 })).code, 400);
+  const plank = { name: 'Rea-arv', category: 'bordsplankor', price: 13900, buy_online: 1, stock: 1, published: 1, specs: [], images: [] }, p1 = (await api('products', 'POST', plank)).j, both = (await mk({ products: [p1.id, b.id], kind: 'percent', value: 10 })).j.id; await mk({ products: [p1.id], value: 900 }); await api('products/' + p1.id, 'DELETE');
+  const S = (await api('sales')).j; assert.equal(S.length, 1); assert.deepEqual(S[0].products, [b.id]); const p2 = (await api('products', 'POST', { ...plank, price: 45000 })).j; assert.equal((await product(p2.slug)).now, null); await api('products/' + p2.id, 'DELETE'); await api('sales/' + both, 'DELETE');
+});
 test('the top bar buys the product being viewed', async () => {
   const bar = async u => (await page(u)).t.match(/<header[\s\S]*?<\/header>/)[0], p = await product('trissa-i-alm'); await api('products/' + p.id, 'PUT', { ...p, stock: 1, soon: 0 });
   let h = await bar('/produkt/trissa-i-alm'); assert.equal(h.split('href="/kassa/trissa-i-alm"').length, 3); assert.match(h, /Köp nu<\/a>/); assert.ok(!h.includes('planka'));

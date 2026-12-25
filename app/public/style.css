@@ -199,3 +199,12 @@ html:not(.slim) .dock .menu{display:none}.lift .ft{padding-bottom:104px}
 .dock .btn{gap:0}.dock .btn .wi{margin-right:10px}.dock .menu{padding:0 calc(14px*var(--q)) 0 14px}
 @media (min-width:380px) and (max-width:700px){.dock .desk-i{display:inline-block;overflow:hidden;white-space:nowrap;max-width:calc(66px*var(--q));opacity:var(--q)}}
 @media print{.dock,.rings,.pop{display:none}.docked .hd,.slim.docked .hd:not(:has(.logo:focus-visible)){transform:none;transition:none}}
+
+/* sale: ordinary price struck through, the new one larger and white, on a dark wooden tag */
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.rea{display:inline-grid;position:relative;background:var(--wood) var(--grain);color:#fff;border-radius:8px;padding:7px 14px 8px;white-space:nowrap;line-height:1.25;text-align:left}
+.rea small{font-size:13px;font-weight:400;color:#F0E2CB}.rea s{color:#DCC9AD;text-decoration-thickness:1.5px}.price:has(.rea){margin-bottom:14px}.rea b{font-size:24px;font-weight:600}
+.rea.big{padding:12px 20px 13px}.rea.big small{font-size:17px}.rea.big b{font-size:40px}
+.card .im{position:relative}.card .im .rea{position:absolute;left:10px;bottom:10px;max-width:calc(100% - 20px);box-shadow:0 3px 14px rgba(43,33,26,.3)}
+.spec li:has(.rea){align-items:center}.kassa .spec s{font-weight:400}
+@container page (max-width:700px){.card .im .rea{left:8px;bottom:8px;padding:6px 10px}.card .im .rea small{font-size:12px;white-space:normal}.card .im .rea s{white-space:nowrap}.card .im .rea b{font-size:21px}.rea.big b{font-size:34px}.rea.big small{font-size:16px}}

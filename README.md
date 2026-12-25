@@ -22,7 +22,18 @@ The first visit to the admin app creates the first account. The shop opens to cu
 
 Edit `app/theme.css` or `app/make_views.py`, then run `python3 app/make_views.py`. The files in `app/views/` and `app/public/style.css` are generated, so never edit them directly.
 
+## Sales and discounts
+
+`app/sale.js` handles sale prices on one, several or all products. The struck-through price is the lowest one from the 30 days before the sale, as Swedish law requires, so price changes are logged. Discount codes live in `app/market.js` and are taken off the sale price.
+
+## Statistics
+
+`app/stats.js` calculates and `app/admin/stats.js` shows. Only real, paid orders that are not cancelled count. The page opens on the current month.
+
 ## Private data
+
+This repository is public. `scripts/secrets.sh` runs on every pull request and stops keys and private files. On AWS, secrets belong in Systems Manager Parameter Store, never in the code.
+
 
 Accounts, orders, subscribers and keys live in `app/data/`, which is never committed.
 
