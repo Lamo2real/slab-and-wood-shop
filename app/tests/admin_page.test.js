@@ -121,9 +121,10 @@ test('admin page: a campaign knows that it was saved, also when the next step fa
   assert.equal((await open('#/campaigns/ny', { welcome: { ...BASE.welcome, ready: false } })).button('Testa').disabled, true);
 });
 test('admin page: a campaign on its way leaves the page and the preview alone', async () => {
-  let c = { id: 5, status: 'Skickas', subject: 'Hej', started: '2026-05-01T10:00:00Z', sent: 1 }, down = false; const b = await open('#/campaigns/5', { campaigns: () => down ? 'lost' : [c] });
+  let c = { id: 5, status: 'Skickas', subject: 'Hej', started: '2026-05-01T10:00:00Z', sent: 1 }, down = false, shop = BASE.stripe; const b = await open('#/campaigns/5', { campaigns: () => down ? 'lost' : [c], stripe: () => shop });
   const view = b.$('iframe'), jumps = b.w.jumps; b.button('Pausa').focus(); c = { ...c, sent: 2 }; await b.later(4000);
   assert.match(b.$('.dl').textContent, /Skickade mejl2/); assert.equal(b.$('iframe'), view); assert.equal(b.w.jumps, jumps); assert.equal(b.doc.activeElement, b.button('Pausa'));
+  shop = { ...shop, open: false }; await b.later(4000); assert.match(b.text(), /Butiken är stängd/); shop = { ...shop, open: true }; await b.later(4000); assert.doesNotMatch(b.text(), /Butiken är stängd/);
   down = true; await b.later(4000); assert.equal(b.$('iframe'), view); down = false; c = { ...c, sent: 3, status: 'Skickad' }; await b.later(4000); assert.match(b.$('.dl').textContent, /Skickad.*mejl3/);
   const n = b.calls.length; await b.later(4000); assert.equal(b.calls.length, n, 'nothing more to ask');
 });

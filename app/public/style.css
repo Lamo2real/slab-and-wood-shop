@@ -161,7 +161,7 @@ html{scroll-behavior:smooth}
 /* a value that does not fit beside its label moves to a line of its own */
 .spec li{flex-wrap:wrap;gap:2px 16px}.spec li>:last-child{white-space:normal;margin-left:auto}
 /* product photos open whole, over the page */
-.zoom{display:block;height:100%}.zoom:focus-visible{outline-offset:-4px}
+#svar:focus,#fel:focus{outline:0}.zoom{display:block;height:100%}.zoom:focus-visible{outline-offset:-4px}
 .bild{border:0;width:100vw;height:100dvh;max-width:none;max-height:none;background:var(--ink)}.bild img{object-fit:contain;padding:72px 12px 84px}
 .bild button{position:absolute;width:52px;height:52px;border:0;border-radius:50%;background:var(--paper);color:var(--ink);font:400 26px/1 Inter,sans-serif;transition:background-color .2s}.bild button:hover{background:var(--birch)}
 .bild .stang{right:12px;top:10px}.bild .bak{left:calc(50% - 60px);bottom:16px}.bild .fram{left:calc(50% + 8px);bottom:16px}

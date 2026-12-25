@@ -503,11 +503,12 @@ class Checkout(Case):
 
     def test_thanks_say_what_happens_next(self):
         self.x.t["SETTING"][0].update(special_title="Jul")
-        o = {"ref": "NS-1", "product_name": "P", "store": "Stockholm", "test": 0, "amount": 12000}
+        o = {"ref": "NS-1", "product_name": "P", "store": "Stockholm", "test": 0, "amount": 12000, "status": "Ny"}
         html = shop.thanks(self.x, o).html
         for part in ("Vänta tills vi hör av oss innan du åker.", 'Betalt: <b class="b">12&nbsp;000&nbsp;kr</b>', "070-781 80 46", "Vägen 1, Å", '<span>Onsdag</span><span class="b">12–18</span>', "Avvikande tider:"):
             self.assertIn(part, html)
         self.assertIn("Vänta tills", shop.thanks(self.x, {**o, "store": "Borttagen"}).html)  # the shop has another name now
+        self.assertNotIn("Vänta tills", shop.thanks(self.x, {**o, "status": "Klar att hämta"}).html)  # the shop has called
 
 
 if __name__ == "__main__":

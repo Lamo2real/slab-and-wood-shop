@@ -392,7 +392,7 @@ def thanks(x, o) -> Page:
                       f'<p style="margin-top:20px">Ordernummer: <b class="b">{o["ref"]}</b></p><p style="margin-top:20px">Vill du köpa på riktigt? <a class="u nb" href="tel:0707818046">Ring 070-781 80 46</a></p>')
     s = next((s for s in shops(x) if s["name"] == o["store"]), None)
     return simple(x, "Tack", "Tack för din beställning", f'<p class="lead">{esc(o["product_name"])} är reserverad åt dig. Hämtas i {esc(o["store"])}.</p>'
-                  '<p style="margin-top:20px"><b class="b">Vänta tills vi hör av oss innan du åker.</b></p>'
+                  + ('<p style="margin-top:20px"><b class="b">Vänta tills vi hör av oss innan du åker.</b></p>' if o["status"] == "Ny" else "") +
                   f'<p style="margin-top:20px">Ordernummer: <b class="b">{o["ref"]}</b></p>{f"<p>Betalt: <b class=\"b\">{kr(o["amount"])}</b></p>" if o.get("amount") else ""}'
                   f'<p style="margin:20px 0 40px">Frågor? <a class="u nb" href="tel:0707818046">Ring 070-781 80 46</a></p>{unusual(x) + store(s) if s else ""}')
 

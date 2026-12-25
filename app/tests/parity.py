@@ -381,7 +381,7 @@ def money(r):
     r.do(lambda s: setattr(s.stripe, "fail", 500)); press("Stripe down"); press("Stripe still down"); r.do(lambda s: setattr(s.stripe, "fail", 0)); press("Stripe up"); r.api("orders"); order(r, "PUT", {"resolve": "paid", "password": PASS}, note="too early to choose"); order(r, "PUT", {"status": "Avbruten"}, note="ended by staff"); r.api("products"); edit(r, "bookmatch-ek", stock=2)
     # A double click while Stripe still makes the page, a product that is coming again, and staff with an old screen
     edit(r, "bookmatch-ek", stock=1, soon=1); r.do(lambda s: setattr(s.stripe, "fail", 500)); press("no page yet"); r.do(lambda s: setattr(s.stripe, "fail", 409)); press("Stripe is busy with the first click"); r.api("orders")
-    r.get("/produkt/bookmatch-ek", note="own, coming again", **me); r.get("/produkt/bookmatch-ek", note="somebody else, coming again"); r.do(paid); success(r, "paid while staff looked")
+    r.get("/produkt/bookmatch-ek", note="own, coming again", **me); r.get("/produkt/bookmatch-ek", note="somebody else, coming again"); r.do(paid); success(r, "paid while staff looked"); order(r, "PUT", {"status": "Klar att hämta"}); success(r, "ready"); order(r, "PUT", {"status": "Ny"})
     order(r, "PUT", {"status": "Avbruten", "was": "Väntar på betalning"}, note="old screen, already paid"); r.api("orders"); r.api("products"); order(r, "PUT", {"status": "Avbruten", "was": "Ny"}); edit(r, "bookmatch-ek", stock=2, soon=0)
     # Questions
     Q = {"namn": "A", "epost": "a@example.test", "meddelande": "Hej <b>\r\nåäö 😀", "produkt": "2"}
@@ -421,7 +421,7 @@ def sales(r):
     r.api("sales", "POST", lambda s: {**S, "products": [p(s), B], "kind": "percent", "value": 10}, note="two products"); r.api("sales", "POST", lambda s: {**S, "products": [p(s)], "value": 900}, note="one product"); r.api("products", note="sales"); r.api(lambda s: f"products/{p(s)}", "DELETE", note="with sales"); r.api("sales"); r.get("/bordsplankor", note="after delete")
 
 def letters(r):
-    r.mail(10, "four paid orders, to the customer and the shop, and two questions")
+    r.mail(14, "six paid orders, to the customer and the shop, and two questions")
     # Sign-up and the personal code
     r.api("welcome", "PUT", {"on": 1, "kind": "percent", "value": 0, "daily": 1}); r.api("welcome", "PUT", {"on": 1, "kind": "percent", "value": 91, "daily": 1}); r.api("welcome", "PUT", {"on": 1, "kind": "x", "value": 10, "daily": ""}); r.api("campaigns", "POST", {})
     r.api("campaigns", "POST", {"subject": "Tidig", "heading": "b", "body": "c", "image": "", "link": "hem"}); r.api("campaigns/1/send", "POST", {"version": 1}, note="nobody to send to"); r.post("/nyhetsbrev", {"epost": "x"}); r.post("/nyhetsbrev", {"epost": "bot@example.test", "webb": "x"})
