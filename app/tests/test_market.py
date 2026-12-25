@@ -337,8 +337,16 @@ class Jobs(Case):
         self.assertEqual(jobs.run(self.x, {"job": "lockdown"}), {"users": 1})
         u = self.x.store.get("USER", key(1))
         self.assertEqual((u["epoch"], u["link_sha"]), (5, ""))
+        self.assertEqual(self.x.store.get("SETTING", "stripe")["closed"], 1)     # a restored shop may not sell yet
         with self.assertRaises(ValueError):
             jobs.run(self.x, {})
+
+    def test_the_shop_is_told_about_the_mailbox(self):
+        for ready in (False, True, False):
+            with patch.object(jobs.mail, "ready", lambda x: ready):
+                jobs._mailbox(self.x)
+            self.x.forget()
+            self.assertEqual(self.x.conf("mail"), {**self.x.conf("mail"), "name": "mail", "ready": int(ready)})
 
     def test_the_price_history_starts_although_a_tick_came_first(self):
         d = tempfile.mkdtemp(prefix="slab-market-")

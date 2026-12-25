@@ -3,7 +3,7 @@ import time
 
 from slab import admin, mail, market, sale, seed, stripe
 from slab.conf import log
-from slab.store import delete, key, update
+from slab.store import delete, key, put, update
 
 MINUTE = 60_000
 
@@ -38,6 +38,7 @@ def _step(x, name: str, fn) -> bool:
 def tick(x) -> dict:
     start = time.monotonic()
     _step(x, "prices", lambda: sale.fresh(x))
+    _step(x, "mailbox", lambda: _mailbox(x))
     # Payments must get their turn even when the mail server is slow, so the mails stop in time.
     _step(x, "mails", lambda: send_mails(x, start + 20))
     ok = _step(x, "sweep", lambda: stripe.sweep(x, 20))
@@ -45,6 +46,13 @@ def tick(x) -> dict:
     if ok:
         log("INFO", "tick_ok")
     return {"ok": ok}
+
+
+def _mailbox(x) -> None:
+    """The shop may not read the mailbox settings, so it is told here whether there is one."""
+    ready = int(mail.ready(x))
+    if (x.store.get("SETTING", "mail") or {}).get("ready") != ready:
+        x.store.write(put("SETTING", "mail", {"name": "mail", "ready": ready}, cond=""))
 
 
 def kick(x) -> dict:
@@ -67,7 +75,7 @@ def send_mails(x, until: float) -> None:
             continue
         if not mail.ready(x) and not x.cfg.local:
             if x.store.write(delete("JOB", sk, "#state = :new", new="new")):
-                log("ERROR", "mail_not_configured", kind=j["kind"])
+                log("INFO", "mail_not_configured", kind=j["kind"])
             continue
         if time.monotonic() >= until or x.left() <= market.RESERVE:
             return
@@ -98,7 +106,8 @@ def _send(x, j: dict) -> None:
 
 
 def lockdown(x) -> dict:
-    """After a restore: sessions and password links stop working, campaigns are paused and waiting mails are dropped."""
+    """After a restore: the shop is closed, sessions and password links stop working, campaigns are paused and waiting mails are dropped."""
+    x.store.write(update("SETTING", "stripe", "SET #closed = :one", one=1))
     for c in x.store.query("CAMPAIGN"):
         x.store.write(update("CAMPAIGN", key(c["id"]), "SET #status = :paused, #error = :why", "#status = :going",
                              paused=market.PAUSED, why=market.RESTORED, going=market.SENDING))

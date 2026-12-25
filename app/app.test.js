@@ -94,7 +94,7 @@ test('only a restricted Stripe key is accepted', async () => {
   let r = await api('stripe', 'POST', { key: TKEY, password: pass }); assert.equal(r.code, 200); assert.equal(r.j.mode, 'test'); assert.equal(lastSes().status, 'expired');
   assert.ok(!r.t.includes(TKEY)); assert.ok(!readFileSync(join(D, 'shop.db')).includes(TKEY)); 
 });
-test('test orders never touch stock', async () => { const a = await product('bookmatch-ek'); const r = await buy('bookmatch-ek', a.price); assert.equal(r.code, 303); const s = lastSes(); s.status = 'complete'; s.payment_status = 'paid'; assert.match((await page(local(s.success))).t, /inga pengar har dragits/); assert.equal((await product('bookmatch-ek')).stock, a.stock); });
+test('test orders never touch stock', async () => { const a = await product('bookmatch-ek'); const r = await buy('bookmatch-ek', a.price); assert.equal(r.code, 303); const s = lastSes(); s.status = 'complete'; s.payment_status = 'paid'; assert.match((await page(local(s.success))).t, /Inga pengar har dragits.*inte reserverad/); assert.equal((await product('bookmatch-ek')).stock, a.stock); });
 test('live: connect, open, buy', async () => {
   assert.equal((await api('stripe', 'POST', { key: KEY, password: pass })).j.mode, 'live'); assert.equal((await page('/', { cookie: '' })).code, 200); assert.equal((await api('stripe', 'PUT', { open: true })).j.open, true); assert.equal((await page('/', { cookie: '' })).code, 200); pv = '';
   const a = await product('bookmatch-ek'); assert.equal((await buy('bookmatch-ek', 1)).code, 409); assert.equal((await buy('bookmatch-ek', a.price, { epost: 'x' })).code, 400); assert.equal((await buy('bookmatch-ek', a.price, { butik: 'Mars' })).code, 400);

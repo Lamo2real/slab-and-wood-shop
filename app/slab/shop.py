@@ -1,6 +1,7 @@
 """The customer site: design templates filled from the database."""
 import re
 import secrets
+import unicodedata
 from pathlib import Path
 
 from slab import js, market, orders, sale, stripe
@@ -321,21 +322,23 @@ def checkout(x, p, f, err="") -> str:
 
     def field(l, n, t, ac, top):
         return f'<label class="fld"><span>{l}</span><input type="{t}" name="{n}" value="{esc(f.get(n))}" required maxlength="{top}" autocomplete="{ac}"></label>'
-    test = "" if stripe.live(x) else '<p class="msg" style="margin:20px 0 0"><b class="b">Testläge.</b> Inga pengar dras.</p>'
-    alert = f'<p class="msg" role="alert" style="margin:12px 0 0">{esc(err)}</p>' if err else ""
-    code = f'<p class="kfel" role="alert">{esc(bad)}</p>' if bad else f'<p class="kja" role="status">Koden är inlagd. Du sparar {kr(less)}.</p>' if less else ""
+    live, pays = stripe.live(x), stripe.connected(x)
+    test = "" if live else '<p class="msg" style="margin:20px 0 0"><b class="b">Testläge.</b> Inga pengar dras. Inget beställs eller reserveras.</p>'
+    fel = " data-fel" if "namn" in f else ""  # answers a form just sent, so the page may sound like a failure
+    alert = f'<p class="msg" role="alert"{fel} style="margin:12px 0 0">{esc(err)}</p>' if err else ""
+    code = f'<p class="kfel" role="alert"{fel}>{esc(bad)}</p>' if bad else f'<p class="kja" role="status">Koden är inlagd. Du sparar {kr(less)}.</p>' if less else ""
     body = (
         f'<main class="kassa"><form class="l" method="post" action="/kassa/{p["slug"]}"><h1 class="d">Kassa</h1>{test}{alert}'
         '<button class="hp" tabindex="-1" aria-hidden="true">Betala</button>'  # Enter in a field pays; it must not press "Använd"
-        f'<input type="hidden" name="pris" value="{c["total"]}"><input type="hidden" name="visatfel" value="{esc(c["code"]) if bad else ""}">'
+        f'<input type="hidden" name="pris" value="{c["total"]}"><input type="hidden" name="visatfel" value="{esc(c["code"]) if bad else ""}"><input type="hidden" name="test" value="{0 if live else 1}">'
         f'<h2 class="d">1. Var vill du hämta?</h2><div class="opts">{"".join(option(i, s) for i, s in enumerate(pickup(x)))}</div>'
         f'<h2 class="d">2. Dina uppgifter</h2><div class="g2 one" style="gap:20px">{field("Namn", "namn", "text", "name", 100)}{field("Telefon", "telefon", "tel", "tel", 30)}</div>'
         f'<div class="g2 one" style="gap:20px;margin-top:20px">{field("E-post", "epost", "email", "email", 200)}{field("Ort", "ort", "text", "address-level2", 60)}</div>'
         f'<h2 class="d" id="rabatt">3. Rabattkod</h2><div class="kod{" ja" if less else ""}"><label class="fld"><span>Har du en kod? Skriv den här</span>'
         f'<input name="kod" value="{esc(c["code"])}" maxlength="30" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>'
         f'<button class="btn o" name="anvand" value="1" formnovalidate formaction="/kassa/{p["slug"]}#rabatt">Använd</button>{code}</div>'
-        f'<h2 class="d">4. Betalning</h2><p>Du betalar tryggt hos Stripe i nästa steg.</p><button class="btn xl">Betala {kr(c["total"])}</button>'
-        '<p class="mut sm" style="margin-top:16px">Du har 14 dagars ångerrätt. Vi hör av oss när allt är klart att hämta.</p></form>'
+        f'<h2 class="d">4. Betalning</h2><p>{"Du betalar tryggt hos Stripe i nästa steg." if pays else "I testläget hoppar vi över betalningen."}</p><button class="btn xl">Betala {kr(c["total"])}</button>'
+        f'<p class="mut sm" style="margin-top:16px">Du har 14 dagars ångerrätt.{" Vi hör av oss när allt är klart att hämta." if live else ""}</p></form>'
         f'<aside class="r"><div class="it"><div class="im">{pic(p)}</div><div><h3 class="d">{esc(p["name"])}</h3><p class="sm" style="margin-top:6px">{esc(p["size"])}</p></div></div>'
         f'<ul class="spec" style="--line:#141514">{f"<li><span>30-dagarspris</span><b class=\"b\"><s>{kr(was)}</s></b></li>" if was else ""}'
         f'<li><span>{"Reapris" if was else "Pris"}</span><b class="b">{kr(now["price"])}</b></li><li><span>Hämta i butik</span><b class="b">0 kr</b></li>'
@@ -345,9 +348,11 @@ def checkout(x, p, f, err="") -> str:
 
 
 def thanks(x, o) -> Page:
-    test = '<p class="msg" style="margin-top:24px">Testläge: inga pengar har dragits.</p>' if o["test"] else ""
+    if o["test"]:
+        return simple(x, "Testköp", "Testköpet är klart", f'<p class="lead">Det här var ett test. Inga pengar har dragits, och {esc(o["product_name"])} är inte reserverad.</p>'
+                      f'<p style="margin-top:20px">Ordernummer: <b class="b">{o["ref"]}</b></p><p style="margin-top:20px">Vill du köpa på riktigt? <a class="u nb" href="tel:0707818046">Ring 070-781 80 46</a></p>')
     return simple(x, "Tack", "Tack för din beställning", f'<p class="lead">{esc(o["product_name"])} är reserverad åt dig. Hämtas i {esc(o["store"])}.</p>'
-                  f'<p style="margin-top:20px">Ordernummer: <b class="b">{o["ref"]}</b></p>{test}')
+                  f'<p style="margin-top:20px">Ordernummer: <b class="b">{o["ref"]}</b></p>')
 
 
 def closed(x) -> str:
@@ -356,6 +361,14 @@ def closed(x) -> str:
             f'<a class="btn xl" href="tel:0707818046">{icon("leaf")}Ring oss</a><p class="mut">070-781 80 46</p></div><div class="ph"><img src="/img/hero.jpg" alt="Runt matbord i massivt trä"></div></section>'
             f'<section class="sec" style="padding-bottom:var(--sec)"><div class="head"><h2 class="d">Besök oss</h2></div>{visit}</section></main>')
     return V["kassa"].replace("{{BACK}}", "", 1).replace("<title>Kassa", "<title>Öppnar snart", 1).replace("{{BODY}}", body, 1)
+
+
+def no_mail(x) -> bool:
+    """The worker writes down whether the shop has a mailbox. Without one, nobody is told to look for a mail."""
+    return not x.cfg.local and not x.conf("mail").get("ready")
+
+
+OFF = ("Utskicken är inte igång än", "Butiken är i testläge, så inget mejl skickas. Välkommen tillbaka när vi har öppnat på riktigt.")
 
 
 def signup(w) -> str:
@@ -375,9 +388,10 @@ def dress(x, path, html, kod) -> str:
         return html.replace('<div class="page">', f'<div class="page"><div class="kodrad">Din rabattkod <b>{esc(c["code"])}</b> ger {market.off(c["d"])}. Den dras av i kassan.</div>', 1)
     w = market.welcome(x)
     if w and re.match(r"/(\Z|bordsplankor|mobler|specialtra|sortiment|prislista|produkt/)", path):
+        told = OFF if no_mail(x) else ("Kolla din e-post", "Bekräfta din adress där, så visar vi koden direkt.")
         html = html.replace("</body>", '<aside class="pop" hidden aria-label="Välkomsterbjudande"><button class="stang" type="button" aria-label="Stäng">×</button>'
                             f'<div class="pv"><h2 class="d">{market.off(w)} på ditt första köp</h2><p>Anmäl dig till vårt nyhetsbrev, så får du en rabattkod via e-post.</p>{wood(signup(w))}</div>'
-                            '<div class="pt" hidden role="status"><h2 class="d">Kolla din e-post</h2><p>Bekräfta din adress där, så visar vi koden direkt.</p></div></aside></body>', 1)
+                            f'<div class="pt" hidden role="status"><h2 class="d">{told[0]}</h2><p>{told[1]}</p></div></aside></body>', 1)
     return html
 
 
@@ -387,6 +401,8 @@ def missing(x) -> Page:
 
 
 def newsletter(x, q) -> Page:
+    if q.has("tack") and no_mail(x):
+        return simple(x, "Nyhetsbrev", OFF[0], f'<p class="lead">{OFF[1]}</p>')
     if q.has("tack"):
         return simple(x, "Nyhetsbrev", "Kolla din e-post", '<p class="lead">Klicka på knappen i mejlet för att bekräfta din adress.</p><p style="margin-top:16px">Är du redan med får du inget nytt mejl.</p>')
     w = market.welcome(x)
@@ -416,6 +432,8 @@ def after_payment(x, path, q) -> Page:
     o = orders.by_token(x, q.get("o"), q.get("t"))
     if not o:
         return missing(x)
+    if o["pay"] == "Test":  # nothing was paid, so there is nothing to ask Stripe about
+        return thanks(x, o)
     try:
         o = (stripe.settle(x, o) if path == "/tack" else stripe.abandon(x, o)) or o
     except Exception as e:  # whatever went wrong, the customer gets the waiting page; the sweep asks Stripe again later
@@ -456,9 +474,11 @@ def shop_get(x, path: str, q: Query, kod: str = "") -> Page:
 
 # ---------- POST ----------
 def town(s: str) -> str:
-    """'118 20  STOCKHOLM' and 'stockholm' are the same town in the statistics. Empty if there is no letter in it."""
-    s = re.sub(r"\s+", " ", re.sub(r"^(SE?-)?[0-9]{3} ?[0-9]{2}(?![0-9])", "", s, flags=re.I)).strip().lower()
-    return re.sub(r"(^|[ -])([a-zåäöéü])", lambda m: m[1] + m[2].upper(), s) if re.search("[a-zåäöéü]", s) else ""
+    """'SE-118 20  STOCKHOLM', 'Stockholm, 118 20' and 'stockholm.' are the same town in the statistics. Empty if there is no letter in it."""
+    s = re.sub(r"\s+", " ", unicodedata.normalize("NFC", s)).strip()
+    s = re.sub(r"^(SE?[ -]?)?[0-9]{3} ?[0-9]{2}(?![0-9])|[ ,]+(SE?[ -]?)?[0-9]{3} ?[0-9]{2}$", "", s, flags=re.I)
+    s = s.strip(" .,;:-").lower()
+    return re.sub(r"(^|[ -])([^\W\d_])", lambda m: m[1] + m[2].upper(), s) if re.search(r"[^\W\d_]", s) else ""
 
 
 def new_order(x, **data) -> dict:
@@ -497,7 +517,7 @@ def confirmed(x, t) -> Page:
 
 def shop_post(x, path: str, b: Query) -> Page:
     def t(k, n): return js.cut(js.trim(js.string(b.get(k))), n)
-    f = {"namn": t("namn", 100), "telefon": t("telefon", 30), "epost": t("epost", 200), "ort": town(t("ort", 60)), "butik": t("butik", 60), "kod": t("kod", 30)}
+    f = {"namn": t("namn", 100), "telefon": t("telefon", 30), "epost": t("epost", 200), "ort": t("ort", 60), "butik": t("butik", 60), "kod": t("kod", 30)}
     if path == "/fraga":
         return question(x, b, f, t("meddelande", 3000))
     if path == "/nyhetsbrev":
@@ -525,6 +545,8 @@ def buy(x, p, b, f) -> Page:
         return Page(200, checkout(x, p, f), kod=f["kod"])
     if not f["namn"] or not f["telefon"] or not f["ort"] or not MAIL.fullmatch(f["epost"]) or all(s["name"] != f["butik"] for s in pickup(x)):
         return again(400, "Kontrollera att alla uppgifter är rätt ifyllda.")
+    if not town(f["ort"]):
+        return again(400, "Skriv namnet på din ort, inte bara postnumret.")
     c = market.quote(x, p, f["kod"], f["epost"])
     if c.get("err") and b.get("visatfel") == c["code"]:  # the error was shown and the customer chose full price
         f["kod"] = ""
@@ -537,9 +559,14 @@ def buy(x, p, b, f) -> Page:
     # rev is read before the mode, so a Stripe change in between makes reserve answer "locked".
     rev = x.conf("stripe").get("rev") or 0
     test, pay, d = 0 if stripe.live(x) else 1, stripe.connected(x), c.get("d") or {}  # test orders never touch the real stock
+    if b.get("test") == "1" and not test:  # the page said that no money is taken, but Stripe has been connected since
+        return again(409, "Butiken tar nu emot riktiga betalningar. Kontrollera beloppet och betala igen.")
+    # Test orders are free to make, so robots could fill the list with them.
+    if not pay and not (x.store.allow("t" + js.ascii_lower(f["epost"]), 10, HOUR, sliding=False) and x.store.allow("t*", 60, HOUR, sliding=False)):
+        return again(429, "Många testköp på kort tid. Försök igen om en timme.")
     o = new_order(x, product_id=p["id"], product_name=p["name"], wood=p["wood"], category=p["category"], amount=c["total"], rea=p["price"] - c["total"] - c["off"], discount=c["off"],
                   discount_code=c["code"] if c["off"] else "", discount_id=d.get("id"), dpk=d.get("dpk") or "", store=f["butik"], pay="Stripe" if pay else "Test",
-                  name=f["namn"], phone=f["telefon"], city=f["ort"], email=f["epost"], status=orders.WAITING if pay else "Ny", test=test,
+                  name=f["namn"], phone=f["telefon"], city=town(f["ort"]), email=f["epost"], status=orders.WAITING if pay else "Ny", test=test,
                   token=secrets.token_hex(18), expires=x.now() // 1000 + 1860)
     if pay and orders.unpaid(x, f["epost"]) >= 3:
         return again(429, "Du har redan tre köp som väntar på betalning. Betala dem först, vänta en halvtimme eller ring oss.")
@@ -557,8 +584,8 @@ def buy(x, p, b, f) -> Page:
                       '<a class="btn" style="margin-top:28px" href="/bordsplankor">Se fler plankor</a>', 409)
     if got != "ok":
         return again(502, failed)
-    if not pay:
-        return thanks(x, o)
+    if not pay:  # a page of its own, so a reload does not order again
+        return Page(303, to=f'/tack?o={o["ref"]}&t={o["token"]}')
     o = orders.by_ref(x, o["ref"]) or o
     try:
         return Page(303, to=stripe.pay_page(x, o)["url"])

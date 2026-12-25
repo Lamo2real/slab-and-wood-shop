@@ -24,7 +24,7 @@ npm run demo         # open demo shop with pretend payments, http://localhost:41
 npm test
 ```
 
-Nothing here talks to AWS. The first visit to the admin app creates the first account. The shop opens to customers when Stripe has been connected there.
+Nothing here talks to AWS. The first visit to the admin app creates the first account. The shop is open from the start; until Stripe is connected the checkout is in test mode.
 
 Settings are environment variables: `PORT`, `DATA_DIR`, `SHOP_HOST`, `ADMIN_HOST`, `HTTPS`, `SECRET_KEY`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`.
 
@@ -62,7 +62,7 @@ The pipeline uses the GitHub environment `production`:
 
 ### Search engines, and the shop's own address
 
-The shop is open from the first deploy. Until Stripe is connected the checkout is in test mode: it says so, and no money is taken. The shop can be closed and opened under Betalning in the admin app, and disconnecting Stripe closes it.
+The shop is open from the first deploy. Until Stripe is connected the checkout is in test mode: it says so, and no money is taken. The shop can be closed and opened under Betalning in the admin app, and disconnecting Stripe closes it. Connecting Stripe again does not open it: press Öppna butiken.
 
 Change the `default` in `infra/variables.tf` through a pull request:
 
@@ -77,10 +77,17 @@ Needs a person with admin access, who works in AWS CloudShell. The worker runs e
 1. Close the shop in the admin app. Through a pull request, set `state = "DISABLED"` on `aws_cloudwatch_event_rule.tick` in `infra/lambda.tf`. Turning it off by hand is undone by the next deploy.
 2. Restore to a new table, for example `slabwood-prod-2`, from the last 35 days.
 3. In `infra/bootstrap`, add the new table's name to the statements `Tables` and `NoCustomerData`, and apply it. The pipeline only has rights to the exact name `slabwood-prod`.
-4. In `infra/`, with no deploy running: `terraform init` as below, `terraform state rm aws_dynamodb_table.main`, `terraform import aws_dynamodb_table.main slabwood-prod-2`. Then merge a pull request that gives the table that name in `infra/data.tf`.
-5. Right after that deploy, test the function `slabwood-prod-worker` with `{"job":"lockdown"}`. It signs everyone out, stops old login links, pauses campaigns and drops waiting mails.
-6. Compare Stripe's payments with the orders. The restored shop may be open again, so close it if it is. Everything after the restore point is lost, also who has unsubscribed: enter that again before a campaign is continued.
-7. Remove `state = "DISABLED"` through a pull request, then open the shop.
+4. The restored table does not know that the shop was closed. Close it there before any deploy uses it:
+
+   ```bash
+   aws dynamodb update-item --table-name slabwood-prod-2 --key '{"pk":{"S":"SETTING"},"sk":{"S":"stripe"}}' \
+     --update-expression 'SET #c = :one' --expression-attribute-names '{"#c":"closed"}' --expression-attribute-values '{":one":{"N":"1"}}'
+   ```
+
+5. In `infra/`, with no deploy running: `terraform init` as below, `terraform state rm aws_dynamodb_table.main`, `terraform import aws_dynamodb_table.main slabwood-prod-2`. Then merge a pull request that gives the table that name in `infra/data.tf`.
+6. Right after that deploy, test the function `slabwood-prod-worker` with `{"job":"lockdown"}`. It closes the shop, signs everyone out, stops old login links, pauses campaigns and drops waiting mails.
+7. Compare Stripe's payments with the orders. Everything after the restore point is lost, also who has unsubscribed: enter that again before a campaign is continued.
+8. Remove `state = "DISABLED"` through a pull request, then open the shop.
 
 ### If a deploy stops halfway
 

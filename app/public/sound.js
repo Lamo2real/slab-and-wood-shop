@@ -29,7 +29,7 @@ const ClickSounds = (() => {
   const WORKS = 'a[href],button,summary,[role=button],[role=tab],input[type=checkbox],input[type=radio],input[type=file],input[type=submit]', CLOSED = ':disabled,[aria-disabled=true],.sold:not(a)';
   addEventListener('pointerdown', () => off || wake(), true); // ready before the click, so the sound is not late
   addEventListener('click', e => { if (!e.isTrusted || !e.target.closest) return; if (e.target.closest(CLOSED)) fail(); else if (e.target.closest(WORKS)) click(); }, true);
-  addEventListener('pointerup', e => { const el = document.elementFromPoint(e.clientX, e.clientY)?.closest(':disabled'); if (el && e.button === 0) fail(); }, true); // a disabled button gets no click
+  addEventListener('pointerup', e => { const el = document.elementFromPoint(e.clientX, e.clientY)?.closest(':disabled'); if (el && !el.matches('[aria-busy=true]') && e.button === 0) fail(); }, true); // a disabled button gets no click; one that is working is not refused
   addEventListener('change', e => { if (e.isTrusted && e.target.matches('select')) click(); }, true);
   addEventListener('invalid', () => fail(), true); // a field that is empty or wrong
 
@@ -41,7 +41,7 @@ const ClickSounds = (() => {
   addEventListener('click', e => { if (e.target.closest?.('.ljud')) api.mute(!off); });
   addEventListener('storage', e => { if (e.key === KEY) { off = e.newValue === 'av'; label(); } }); // changed in another tab
   addEventListener('DOMContentLoaded', () => { // the shop answers a rejected form with a new page
-    label(); if (off || !document.querySelector('main [role=alert]')) return;
+    label(); if (off || !document.querySelector('main [data-fel]')) return;
     const c = wake(); if (c) setTimeout(() => { if (c.state === 'running') fail(); else { c.close(); if (ctx === c) ctx = null; } }, 150); // not allowed yet: stay silent instead of playing late
   });
   api.label = label; return api;

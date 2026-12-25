@@ -23,7 +23,7 @@ class X:
     """The parts of Ctx that shop.py uses."""
     def __init__(self, **tables):
         self.t, self.ids, self.forgot = tables, 40, 0
-        self.now, self.cfg, self.store = lambda: NOW, NS(shop_url="http://localhost:1"), NS(next_id=self.next_id, allow=self.allow)
+        self.now, self.cfg, self.store = lambda: NOW, NS(shop_url="http://localhost:1", local=True), NS(next_id=self.next_id, allow=self.allow)
         self.tried = {}
 
     def allow(self, k, limit, ms, *, sliding):
@@ -191,6 +191,12 @@ class Pages(Case):
         self.assertIn("Din rabattkod <b>TIO</b> ger 10 kr.", d("/", "TIO"))
         self.assertNotIn('class="pop"', d("/", "TIO"))
         self.assertIn('class="pop"', d("/", "FEL"))
+        # Without a mailbox nobody is told to look for a mail that never comes.
+        self.x.cfg.local = False
+        for ready in (0, 1):
+            self.x.t["SETTING"] = [s for s in self.x.rows("SETTING") if s["name"] != "mail"] + [{"name": "mail", "ready": ready}]
+            for html in (d("/"), self.get("/nyhetsbrev", "tack").html):
+                self.assertEqual(("Kolla din e-post" in html, "Utskicken är inte igång än" in html), (bool(ready), not ready))
 
 
 class Forms(Case):
@@ -289,10 +295,45 @@ class Checkout(Case):
 
     def test_without_stripe(self):
         self.live = self.connected = False
-        r = self.buy()
-        self.assertIn("Testläge: inga pengar har dragits.", r.html)
+        page = self.get("/kassa/p1").html
+        self.assertIn('name="test" value="1"', page)
+        self.assertNotIn("hos Stripe", page)
+        r = self.buy(test="1")
         o = self.called("reserve")[0][1]
         self.assertEqual((o["test"], o["pay"], o["status"]), (1, "Test", "Ny"))
+        self.assertEqual((r.code, r.to), (303, f"/tack?o={o['ref']}&t={o['token']}"))  # a reload does not order again
+        done = shop.thanks(self.x, o).html
+        self.assertIn("Inga pengar har dragits, och Planka 1 är inte reserverad.", done)
+        self.assertNotIn("Tack för din beställning", done)
+        self.saved = o
+        self.assertIn("Testköpet är klart", self.get("/tack", f"o=NS-1&t=hemlig").html)
+        self.assertFalse(self.called("settle"))
+        for _ in range(9):
+            self.assertEqual(self.buy().code, 303)
+        self.assertEqual(self.buy().code, 429)
+
+    def test_stripe_connected_while_the_page_was_open(self):
+        r = self.buy(test="1")
+        self.assertEqual(r.code, 409)
+        self.assertIn("riktiga betalningar", r.html)
+        self.assertFalse(self.called("reserve"))
+        self.assertEqual(self.buy(test="0").code, 303)
+
+    def test_one_way_to_write_a_town(self):
+        for s in ("stockholm", "118 20  STOCKHOLM", "118\u00a0 20 Stockholm", "SE 118 20 Stockholm", "s-11820 stockholm", "118 20, Stockholm", "Stockholm 118 20", "Stockholm, SE-118 20", "Stockholm."):
+            self.assertEqual(shop.town(s), "Stockholm", s)
+        for s, t in (("Borås 506 30", "Borås"), ("Malmo\u0308", "Malmö"), ("ØLSTYKKE", "Ølstykke"), ("upplands-väsby", "Upplands-Väsby"), ("Київ", "Київ"), ("東京", "東京"), ("118 20", ""), (" - ", "")):
+            self.assertEqual(shop.town(s), t, s)
+
+    def test_town_only_as_a_postcode(self):
+        r = self.buy(ort="118 20")
+        self.assertEqual(r.code, 400)
+        self.assertIn("Skriv namnet på din ort", r.html)
+        self.assertIn('value="118 20"', r.html)
+
+    def test_only_an_answer_to_a_form_sounds_like_a_failure(self):
+        self.assertIn("data-fel", self.buy(namn="").html)
+        self.assertNotIn("data-fel", self.get("/kassa/p1", kod="FEL").html)
 
     def test_stripe_says_no(self):
         self.pay_error = StripeError()
@@ -307,7 +348,7 @@ class Checkout(Case):
             self.buy()
 
     def test_after_payment(self):
-        self.saved = {"ref": "NS-1", "product_name": "<P>", "store": "Stockholm", "test": 1, "paid": 0, "status": "Väntar på betalning"}
+        self.saved = {"ref": "NS-1", "product_name": "<P>", "store": "Stockholm", "pay": "Stripe", "test": 0, "paid": 0, "status": "Väntar på betalning"}
         page = lambda path, t="hemlig": self.get(path, f"o=NS-1&t={t}")
         self.assertEqual(page("/tack", "x").code, 404)
         for self.settled, words in (({"paid": 1}, "Tack för din beställning"), ({"status": "Avbruten"}, "Köpet avbröts"), ({}, "Vi väntar på betalningen"), (OSError(), "Vi väntar på betalningen")):

@@ -122,7 +122,7 @@ async function route(req, path, b, secure) {
       run('UPDATE orders SET status=? WHERE id=?', b.status, id);
     });
     if (m === 'DELETE') { if (o.kind === 'order' && !['Hämtad', 'Avbruten'].includes(o.status)) throw new Bad('Avsluta eller avbryt beställningen först'); 
-      if (o.kind === 'order' && o.paid && !o.test) run("UPDATE orders SET name='',phone='',email='',message='',token='',session='',hidden=1 WHERE id=?", id); // the sale stays in the statistics, the customer does not
+      if (o.kind === 'order' && o.paid && !o.test) run("UPDATE orders SET name='',phone='',email='',message='',token='',session='',hidden=1,city=CASE WHEN city GLOB '*[0-9,]*' THEN '' ELSE city END WHERE id=?", id); // the sale stays in the statistics, the customer does not
       else run('DELETE FROM orders WHERE id=?', id);
     }
     return {};

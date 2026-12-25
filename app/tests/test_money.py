@@ -162,8 +162,8 @@ class Money(unittest.TestCase):
         got = orders.reserve(x, o, self.p, code, x.conf("stripe")["rev"] if rev is None else rev)
         return got, orders.by_ref(x, o["ref"])
 
-    def paid(self, code=""):
-        got, o = self.buy(code)
+    def paid(self, code="", **over):
+        got, o = self.buy(code, **over)
         self.assertEqual(got, "ok")
         self.fake.pages[stripe.pay_page(self.ctx(), o)["id"]].update(status="complete", payment_status="paid")
         o = stripe.settle(self.ctx(), orders.by_ref(self.x, o["ref"]))
@@ -672,6 +672,23 @@ class Money(unittest.TestCase):
                 fn()
             self.assertEqual(e.exception.http, 404)
 
+    def test_only_a_town_is_kept_of_a_deleted_customer(self):
+        self.live(), self.stock(2)
+        for city, kept in (("Mariefred", "Mariefred"), ("Storgatan 4, Mariefred", "")):
+            o = self.paid(city=city)
+            orders.set_status(self.x, o["id"], "Hämtad")
+            orders.remove(self.x, o["id"])
+            self.assertEqual(orders.by_id(self.x, o["id"])["city"], kept)
+
+    def test_only_test_orders_disappear_by_themselves(self):
+        def ttl(pk): return [i.get("ttl") for page in self.x.store._pages(pk, None, None) for i in page["Items"]][-1]
+        _, o = self.buy()
+        end = {"N": str(self.x.now() // 1000 + 30 * 86400)}
+        self.assertEqual((o["test"], ttl("ORDER"), ttl("REF#" + o["ref"])), (1, end, end))
+        self.live()
+        _, o = self.buy()
+        self.assertEqual((o["test"], ttl("ORDER"), ttl("REF#" + o["ref"])), (0, None, None))
+
     def test_remove_cancelled(self):
         self.live(), self.stock(2)
         self.paid()
@@ -701,6 +718,9 @@ class Money(unittest.TestCase):
         read = []
         x = SimpleNamespace(store=SimpleNamespace(newest=newest))
         self.assertEqual((len(orders.listing(x)), len(read) < 1100), (700, True))
+        x.store.newest = lambda pk: ({"id": read.append(i) or i, "kind": "order"} for i in range(30000))
+        read.clear()
+        self.assertEqual((len(orders.listing(x)), len(read) < 5100), (500, True))     # no questions at all
 
     def test_question_and_listing(self):
         base = {"created": js.iso(self.x.now()), "name": "A", "email": "a@example.test", "message": "Hej"}
