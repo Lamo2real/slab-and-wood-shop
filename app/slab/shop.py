@@ -643,6 +643,19 @@ def shop_post(x, path: str, b: Query, kop: str = "") -> Page:
 
 
 def buy(x, p, b, f, kop="") -> Page:
+    """A refusal may come from the customer's own first press, saved while this one was checked. Then it is not a refusal."""
+    was, now = orders.mine(x, kop, p["id"]) if kop else None, {**f}
+    r = _buy(x, p, b, now, was, kop)
+    if r.code < 400 or not kop:
+        return r
+    o = orders.mine(x, kop, p["id"])
+    if not o or o["status"] != orders.WAITING or o["ref"] in (now.get("ny"), was and was["ref"]):
+        return r
+    x.forget()
+    return _buy(x, p, b, {**f}, o, kop)
+
+
+def _buy(x, p, b, f, mine, kop) -> Page:
     def again(code, err): return Page(code, checkout(x, p, f, err, open_))
 
     def own(keep) -> Page | None:
@@ -654,7 +667,6 @@ def buy(x, p, b, f, kop="") -> Page:
             return again(502, "Du har redan ett köp av den här varan som väntar på betalning. Försök igen om en stund eller ring oss.")
         x.forget()
         return Page(303, to=url or own_page(o)) if o and o["status"] != orders.CANCELLED else None
-    mine = orders.mine(x, kop, p["id"]) if kop else None
     open_ = mine if mine and mine["status"] == orders.WAITING else None
     f["igen"] = b.get("igen") == "1"
     if b.get("anvand"):
@@ -700,6 +712,7 @@ def buy(x, p, b, f, kop="") -> Page:
                   token=secrets.token_hex(18), expires=x.now() // 1000 + 1860, browser=vault.sha(kop) if kop else "")
     if pay and orders.unpaid(x, f["epost"]) >= 3:
         return again(429, "Du har redan tre köp som väntar på betalning. Betala dem först, vänta en halvtimme eller ring oss.")
+    f["ny"] = o["ref"]
     failed = "Betalningen kunde inte startas. Inga pengar har dragits. Försök igen eller ring oss."
     try:
         got = orders.reserve(x, o, p, f["kod"], rev)

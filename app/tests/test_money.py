@@ -686,6 +686,33 @@ class Money(unittest.TestCase):
         self.assertEqual((again.code, again.to, first.to), (303, first.to, first.to))
         self.assertEqual((len(self.x.store.query("ORDER")), self.product()["stock"]), (1, 0))
 
+    def press_twice(self, at: int):
+        """The first press is saved while the second one is checked: just before its price is worked out for the time number `at`."""
+        real, seen, first = market.quote, [], []
+
+        def quote(*a, **k):
+            seen.append(1)
+            if len(seen) == at:
+                first.append(self.press())
+            return real(*a, **k)
+        with mock.patch.object(market, "quote", quote):
+            second = self.press()
+        return first[0], second
+
+    def test_the_own_first_press_never_looks_like_somebody_else(self):
+        self.live()
+        first, second = self.press_twice(2)  # the second one has just seen that there is no order, and now the plank is gone
+        self.assertEqual((first.code, second.code, second.to), (303, 303, first.to))
+        self.assertEqual((len(self.x.store.query("ORDER")), self.product()["stock"]), (1, 0))
+
+    def test_the_own_first_press_does_not_fill_the_limit(self):
+        self.live(), self.stock(5)
+        for kop in ("a" * 32, "b" * 32):
+            self.assertEqual(self.press(kop).code, 303)
+        first, second = self.press_twice(1)
+        self.assertEqual((first.code, second.code, second.to), (303, 303, first.to))
+        self.assertEqual((len(orders.pending(self.x)), self.press("c" * 32).code), (3, 429))
+
     def test_the_way_back_when_the_product_is_coming_again(self):
         self.live()
         self.x.store.write(update("PRODUCT", key(self.p["id"]), "SET #soon = :one", one=1))
