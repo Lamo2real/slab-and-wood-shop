@@ -63,8 +63,8 @@ def kick(x) -> dict:
 
 
 def send_mails(x, until: float) -> None:
-    """The mails that somebody is waiting for: confirm, code and forgotten password."""
-    for j in x.store.query("JOB"):
+    """The mails that somebody is waiting for: orders and questions first, then confirm, code and forgotten password."""
+    for j in sorted(x.store.query("JOB"), key=lambda j: "order" not in j):
         sk, now = j["id"], x.now()
         if j["state"] == "sending":
             # Left by a run that stopped halfway. The mail may have gone, so it is not sent again.
@@ -74,6 +74,8 @@ def send_mails(x, until: float) -> None:
         if j["next"] > now:
             continue
         if not mail.ready(x) and not x.cfg.local:
+            if "order" in j:        # waits for the mailbox
+                continue
             if x.store.write(delete("JOB", sk, "#state = :new", new="new")):
                 log("INFO", "mail_not_configured", kind=j["kind"])
             continue

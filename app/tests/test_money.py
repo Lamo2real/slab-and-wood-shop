@@ -21,10 +21,10 @@ from unittest import mock
 from urllib.parse import parse_qsl
 
 from dev.boot import boot, fresh
-from slab import js, market, orders, shop, stripe
+from slab import jobs, js, market, orders, shop, stripe
 from slab.check import Bad
 from slab.orders import CANCELLED, WAITING
-from slab.store import Busy, delete, key, put, update
+from slab.store import Busy, delete, job, key, put, update
 from slab.wire import Query
 
 LIVE, LIVE2, TEST = "rk_live_" + "pretend01", "rk_live_" + "pretend02", "rk_test_" + "pretend03"
@@ -278,6 +278,62 @@ class Money(unittest.TestCase):
         self.assertEqual(stripe.abandon(self.ctx(), o)["paid"], 1)  # paid just before pressing "back"
         self.assertEqual((self.product()["stock"], d()["used"], self.buyers(), orders.pending(self.x)), (0, 1, 1, []))
         self.assertFalse(self.logged("paid_without_order"))
+
+    def outbox(self): return sorted(f.read_text("utf-8") for f in Path(self.dir, "outbox").glob("*.txt"))
+
+    def test_mails_about_a_paid_order_go_out_once(self):
+        self.live()
+        _, o = self.buy()
+        s = stripe.pay_page(self.ctx(), o)
+        o = orders.by_ref(self.x, o["ref"])
+        self.assertEqual(stripe.settle(self.ctx(), o)["status"], WAITING)
+        self.assertEqual((self.outbox(), self.x.store.query("JOB")), ([], []))
+        self.fake.pages[s["id"]].update(status="complete", payment_status="paid")
+        self.many(6, lambda: stripe.settle(self.ctx(), o))
+        jobs.run(self.ctx(), {"job": "kick"})
+        shop_mail, mine = sorted(self.outbox(), key=lambda t: "Kund@example.test" in t)     # exactly two
+        self.assertTrue(mine.startswith("Till: Kund@example.test\nÄmne: Din beställning " + o["ref"]))
+        address = next(s["address"] for s in self.x.store.query("STORE") if s["name"] == "Stockholm")
+        for part in (o["ref"], self.p["name"], js.thousands(o["amount"], "\u00a0") + "\u00a0kr", "Stockholm, " + address,
+                     "Vänta tills dess med att åka till butiken.", "14 dagars ångerrätt"):
+            self.assertIn(part, mine)
+        self.assertTrue(shop_mail.startswith("Till: test@localhost\nÄmne: Ny beställning: "))
+        self.assertIn(f"{self.x.cfg.admin_url}/#/orders/{o['id']}", shop_mail)
+        for private in ("Åsa", "Kund@", "070\n"):
+            self.assertNotIn(private, shop_mail)
+
+    def test_no_mail_for_a_test_order_or_a_cancelled_one(self):
+        self.live("test")
+        self.paid()
+        jobs.run(self.ctx(), {"job": "kick"})
+        self.assertEqual((self.outbox(), self.x.store.query("JOB")), ([], []))
+        self.live()
+        with mock.patch.object(self.x, "kick"):
+            o = self.paid()
+        self.x.store.write(update("ORDER", key(o["id"]), "SET #status = :s", s=CANCELLED))
+        jobs.run(self.ctx(), {"job": "kick"})
+        self.assertEqual((self.outbox(), self.x.store.query("JOB")), ([], []))
+
+    def test_order_mails_wait_for_the_mailbox_and_go_first(self):
+        self.live()
+        x = replace(self.ctx(), kick=lambda: None)
+        x.store.write(job(x.now(), "forgot", email="a@example.test"))
+        orders.question(x, {"created": js.iso(x.now()), "ref": "NS-1", "name": "Åsa", "email": "a@example.test", "message": "Hemligt"})
+        order = []
+        with mock.patch.object(jobs, "_send", lambda x, j: order.append(j["kind"])):
+            jobs.run(self.ctx(), {"job": "kick"})
+        self.assertEqual(order, ["question_shop", "forgot"])
+        for j in x.store.query("JOB"):
+            x.store.write(update("JOB", j["id"], "SET #state = :new", new="new"))
+        away = replace(self.ctx(), cfg=replace(self.x.cfg, secure=True))
+        jobs.run(away, {"job": "kick"})
+        left, = x.store.query("JOB")
+        ttl = [i["ttl"] for page in x.store._pages("JOB", None, None) for i in page["Items"]][0]
+        self.assertEqual((left["kind"], int(ttl["N"]) - left["created"] // 1000), ("question_shop", 14 * 86400))
+        jobs.run(self.ctx(), {"job": "kick"})
+        mail, = self.outbox()
+        self.assertTrue(mail.startswith("Till: test@localhost\nÄmne: Ny fråga från en kund\n"))
+        self.assertNotIn("Hemligt", mail)
 
     def test_release_gives_back_once(self):
         self.live()

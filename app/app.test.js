@@ -112,9 +112,10 @@ test('cancelled and failed payments give the plank back', async () => {
 });
 test('questions and hidden trap field', async () => { const q = x => page('/fraga', { method: 'POST', body: new URLSearchParams({ namn: 'A', epost: 'a@example.test', meddelande: 'Hej', ...x }).toString() }); const c = (await api('orders')).j.length; await q({ webb: 'spam' }); assert.equal((await api('orders')).j.length, c); assert.equal((await q({})).code, 303); assert.equal((await api('orders')).j.length, c + 1); assert.equal((await q({ epost: 'x' })).code, 400); });
 test('forgotten password', async () => {
-  const f = email => api('forgot', 'POST', { email }, { cookie: '' }); const a = await f('ingen@example.test'); await wait(50); assert.equal(outbox().length, 0); const b = await f('AGARE@example.test'); assert.equal(a.t, b.t); assert.equal(a.code, b.code); await wait(80); assert.equal(outbox().length, 1);
-  const tok = m => m.match(/#\/losenord\/([\w-]+)/)[1], t1 = tok(outbox()[0]); assert.ok(outbox()[0].includes(`http://${ADM}/#/losenord/`)); assert.ok(!readFileSync(join(D, 'shop.db-wal')).includes(t1));
-  await f('agare@example.test'); await wait(80); const t2 = tok(outbox()[1]), reset = (token, password) => api('reset', 'POST', { token, password }, { cookie: '' });
+  const start = outbox().length, sent = () => outbox().slice(start); // before it: mails about orders and questions
+  const f = email => api('forgot', 'POST', { email }, { cookie: '' }); const a = await f('ingen@example.test'); await wait(50); assert.equal(sent().length, 0); const b = await f('AGARE@example.test'); assert.equal(a.t, b.t); assert.equal(a.code, b.code); await wait(80); assert.equal(sent().length, 1);
+  const tok = m => m.match(/#\/losenord\/([\w-]+)/)[1], t1 = tok(sent()[0]); assert.ok(sent()[0].includes(`http://${ADM}/#/losenord/`)); assert.ok(!readFileSync(join(D, 'shop.db-wal')).includes(t1));
+  await f('agare@example.test'); await wait(80); const t2 = tok(sent()[1]), reset = (token, password) => api('reset', 'POST', { token, password }, { cookie: '' });
   assert.equal((await reset(t1, 'nytt-losenord-1')).code, 400); assert.equal((await reset(t2, 'kort')).code, 400); assert.equal((await reset('x', 'nytt-losenord-1')).code, 400);
   const r = await reset(t2, 'nytt-losenord-1'); assert.equal(r.code, 200); assert.equal((await api('me')).code, 401); assert.equal((await reset(t2, 'nytt-losenord-2')).code, 400); // old logins end, link is used up
   sid = r.h['set-cookie'][0].split(';')[0]; assert.equal((await api('me')).code, 200); assert.equal((await api('login', 'POST', { username: 'admin', password: pass })).code, 401); assert.equal((await api('login', 'POST', { username: 'agare@example.test', password: 'nytt-losenord-1' })).code, 200);

@@ -3,6 +3,7 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEq
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DATA, get, all, run, tx } from './db.js';
+import { orderMails } from './market.js';
 
 export const PORT = Number(process.env.PORT || 4180), SECURE = process.env.HTTPS === '1';
 export const SHOP = (process.env.SHOP_HOST || `localhost:${PORT}`).toLowerCase(), ADMIN = (process.env.ADMIN_HOST || `admin.localhost:${PORT}`).toLowerCase();
@@ -98,7 +99,7 @@ export async function settle(o, failed) {
   let s; try { s = await payPage(o); } catch (e) { if (!o.session && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 403 && e.status !== 429) release(o); else throw e; return get('SELECT * FROM orders WHERE id=?', o.id); }
   if (s.payment_status === 'paid') {
     if (s.amount_total !== o.amount * 100 || s.currency !== 'sek' || s.client_reference_id !== o.ref) throw new Error('Betalningen matchar inte order ' + o.ref);
-    run("UPDATE orders SET status='Ny',paid=1 WHERE id=? AND status=?", o.id, WAIT);
+    if (run("UPDATE orders SET status='Ny',paid=1 WHERE id=? AND status=?", o.id, WAIT).changes && !o.test) orderMails(o); // once, and never for a test order: anyone can write any address there
   } else if (s.status === 'expired' || failed) release(o);
   return get('SELECT * FROM orders WHERE id=?', o.id);
 }
