@@ -14,7 +14,7 @@ STATUSES = {"order": ("Ny", "Klar att hämta", FETCHED, CANCELLED), "question": 
 STRIPE = ("SETTING", "stripe")
 # Every column an order has, so no reader ever meets a missing one.
 EMPTY = {"product_id": None, "product_name": "", "wood": "", "category": "", "amount": None, "rea": 0, "discount": 0,
-         "discount_code": "", "discount_id": None, "dpk": "", "store": "", "pay": "", "name": "", "phone": "",
+         "discount_code": "", "discount_id": None, "dpk": "", "store": "", "pay": "", "name": "", "phone": "", "city": "",
          "email": "", "message": "", "status": "Ny", "test": 0, "paid": 0, "hidden": 0, "token": "", "session": "",
          "expires": 0, "base": ""}
 

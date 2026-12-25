@@ -501,7 +501,7 @@ class Money(unittest.TestCase):
     # ---------- the checkout page ----------
     def checkout(self, **over):
         x = self.ctx()
-        form = {"pris": self.p["price"], "butik": "Stockholm", "namn": "Åsa", "telefon": "070", "epost": "kund@example.test", **over}
+        form = {"pris": self.p["price"], "butik": "Stockholm", "namn": "Åsa", "telefon": "070", "ort": "Umeå", "epost": "kund@example.test", **over}
         return shop.shop_post(x, "/kassa/" + self.p["slug"], Query(js.form(form.items())))
 
     def lose_the_first_answer(self, after=None):

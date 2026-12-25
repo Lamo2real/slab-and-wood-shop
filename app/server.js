@@ -41,6 +41,7 @@ http.createServer(async (req, res) => {
         const b = await body(req, 8e6), k = kind(b); if (!k) return send(res, 400, '{"error":"Bilden måste vara JPG, PNG eller WebP"}', 'application/json');
         const name = randomBytes(12).toString('hex') + '.' + k; await writeFile(join(DATA, 'uploads', name), b); return send(res, 200, JSON.stringify({ url: '/uploads/' + name }), 'application/json');
       }
+      if (read && path === '/sound.js' && await file(res, join(HERE, 'public'), path, 'no-cache')) return;
       if (path.startsWith('/api/')) {
         const data = read ? {} : JSON.parse((await body(req, 2e5)).toString() || '{}');
         const r = await api(req, path.slice(5), data, SECURE); return send(res, r.code || 200, JSON.stringify(r.body ?? {}), 'application/json', r.headers);
@@ -48,7 +49,7 @@ http.createServer(async (req, res) => {
       if (read && await file(res, join(HERE, 'admin'), path === '/' ? '/index.html' : path, 'no-cache')) return;
       return send(res, 404, 'Finns inte', 'text/plain; charset=utf-8');
     }
-    if (['/style.css', '/motion.js'].includes(path) && await file(res, join(HERE, 'public'), path, 'no-cache')) return;
+    if (['/style.css', '/motion.js', '/sound.js'].includes(path) && await file(res, join(HERE, 'public'), path, 'no-cache')) return;
     if (!read && req.method !== 'POST') return send(res, 405, '');
     if (read && path === '/forhandsvisa') return goodTicket('link', u.searchParams.get('t')) ? send(res, 303, '', undefined, { Location: '/', 'Set-Cookie': `pv=${ticket('preview', 288e5)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800${SECURE ? '; Secure' : ''}` }) : send(res, 403, closed());
     const pv = goodTicket('preview', (req.headers.cookie || '').match(/(?:^|; )pv=([\w.-]+)/)?.[1]), after = ['/tack', '/kassa-avbruten', '/bekrafta', '/avsluta'].includes(path);

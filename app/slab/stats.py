@@ -175,6 +175,7 @@ def stats(data: dict, period: str, now) -> dict:
         "typical": None if few else {"median": _median(o["amount"] for o in L), "mean": _div(total, len(L))},
         "time": None if len(waited) < FEW else _median(waited),
         "share": {"sold": len(year), "of": len(year) + sum(p["stock"] for p in for_sale)},
+        "cities": _top(_group(L, lambda o: o["city"]), lambda k: k or "Okänd ort"),
         "stores": _lines(_group(L, lambda o: o["store"])),
         "codes": _lines(_group(codes, lambda o: "Välkomstkoder" if PERSONAL.fullmatch(o["discount_code"] or "") else o["discount_code"])),
         "repeat": {"n": sum(times[m] > 1 for m in buyers), "of": len(buyers)},
@@ -185,7 +186,7 @@ def stats(data: dict, period: str, now) -> dict:
 
 # What a column holds when the item lacks it, as the SQL defaults did.
 ORDER = {"kind": "", "test": 0, "paid": 0, "status": "", "created": "", "amount": None, "product_id": None, "product_name": "",
-         "wood": "", "category": "", "store": "", "email": "", "discount": 0, "discount_code": ""}
+         "wood": "", "category": "", "store": "", "city": "", "email": "", "discount": 0, "discount_code": ""}
 PRODUCT = {"id": 0, "name": "", "price": None, "stock": 0, "published": 0, "buy_online": 0, "created": ""}
 SUB = {"status": "", "confirmed": None}
 

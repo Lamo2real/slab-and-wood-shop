@@ -58,6 +58,7 @@ export function stats({ orders, products, waits, subscribers }, period, now = Da
     typical: L.length < FEW ? null : { median: median(L.map(o => o.amount)), mean: Math.round(total / L.length) },
     time: waited.length < FEW ? null : median(waited),
     share: { sold: year.length, of: year.length + forSale.reduce((a, p) => a + p.stock, 0) },
+    cities: top(group(L, o => o.city || ''), k => k || 'Okänd ort'),
     stores: group(L, o => o.store).map(g => ({ name: g.key, n: g.n, kr: g.kr })),
     codes: group(codes, o => PERSONAL.test(o.discount_code) ? 'Välkomstkoder' : o.discount_code).map(g => ({ name: g.key, n: g.n, kr: g.kr })),
     repeat: { n: buyers.filter(m => times.get(m) > 1).length, of: buyers.length },
@@ -67,7 +68,7 @@ export function stats({ orders, products, waits, subscribers }, period, now = Da
 }
 // Reads only the columns that are needed. Emails are used for counting and never leave stats().
 export const report = (all, period) => stats({
-  orders: all("SELECT kind,test,paid,status,created,amount,product_id,product_name,wood,category,store,email,discount,discount_code FROM orders WHERE kind='order' AND test=0"),
+  orders: all("SELECT kind,test,paid,status,created,amount,product_id,product_name,wood,category,store,city,email,discount,discount_code FROM orders WHERE kind='order' AND test=0"),
   products: all('SELECT id,name,price,stock,published,buy_online,created FROM products'),
   waits: all('SELECT product_id,COUNT(*) n FROM waits GROUP BY product_id'),
   subscribers: all('SELECT status,confirmed FROM subscribers'),

@@ -52,7 +52,7 @@ def shop_row(id, name, booking=0, hours='["","","12–18","","","",""]'):
 
 SALE = {"id": 1, "everything": 0, "products": "[1]", "kind": "price", "value": 10900, "starts": "2026-05-20", "ends": None, "active": 1, "version": 1}
 LOG = {"product_id": 1, "n": 1, "price": 12000, "rea": 0, "at": NOW - 40 * DAY}
-FORM = {"pris": "12000", "butik": "Stockholm", "namn": "Test Kund", "telefon": "070", "epost": "kund@example.test"}
+FORM = {"pris": "12000", "butik": "Stockholm", "namn": "Test Kund", "telefon": "070", "ort": "118 20 stockholm", "epost": "kund@example.test"}
 
 
 class Case(unittest.TestCase):
@@ -265,7 +265,7 @@ class Checkout(Case):
         self.assertEqual(self.buy().to, "https://checkout.example.test/1")
 
     def test_wrong_input_never_reserves(self):
-        for b in ({"namn": "\u00a0\ufeff"}, {"telefon": ""}, {"epost": "a@b .se"}, {"epost": "a@b.se@"}, {"butik": "Halmstad"}, {"kod": "FEL"}):
+        for b in ({"namn": "\u00a0\ufeff"}, {"telefon": ""}, {"ort": "11820"}, {"epost": "a@b .se"}, {"epost": "a@b.se@"}, {"butik": "Halmstad"}, {"kod": "FEL"}):
             self.assertEqual(self.buy(**b).code, 400, b)
         for b in ({"pris": "1"}, {"pris": "abc"}, {"pris": ""}):
             self.assertEqual(self.buy(**b).code, 409, b)

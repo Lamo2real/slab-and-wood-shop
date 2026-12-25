@@ -37,6 +37,12 @@ export async function statsPage(id, { h, frame, kr, api, CAT }) {
       h('details', {}, h('summary', {}, 'Visa som tabell'), h('table', {}, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, monthly ? 'Månad' : daily ? 'Dag' : 'Vecka'), h('th', { scope: 'col' }, 'Antal'), h('th', { scope: 'col' }, 'Kronor'))), h('tbody', {}, B.slice(0, N).map((b, i) => h('tr', {}, h('th', { scope: 'row' }, name(b, i)), h('td', {}, String(b.n)), h('td', {}, b.kr.toLocaleString('sv-SE'))))))) ]
       : h('div.none', {}, text(nothing(s), '.b'), s.last && s.last < s.from && text(`Senaste beställningen: ${long(s.last)}`, '.mut'), s.last && (monthly ? h('button.btn.t', { type: 'button', onclick: async () => { await choose(s.last.slice(0, 7), true); sel.focus(); } }, 'Se ' + monthName(s.last.slice(0, 7))) : year())));
   }
+  const rank = (R, count) => { const max = Math.max(...R.map(r => r.n)); return h('ul.rank', {}, R.map(r => h('li', {}, h('span', {}, r.name), h('span.mut.sm', {}, kr(r.kr)), h('div.track', {}, h('span.hbar', { style: `width:calc((100% - 72px)*${r.n / max})` }), h('b.b', {}, count(r.n)))))); };
+  function towns(s) { // the town comes from the checkout, so it is where the buyer lives, not where the wood is collected
+    if (!s.n) return pane('Var kunderna bor', text(nothing(s), '.mut'));
+    const { rows, rest } = s.cities, known = rows.filter(r => r.name !== 'Okänd ort'), max = Math.max(0, ...known.map(r => r.n)), best = known.filter(r => r.n === max);
+    return pane('Var kunderna bor', max > 1 && best.length === 1 && h('p.lead', {}, `Flest köp kommer från ${best[0].name}: ${max} av ${s.n}`), rank(rows, n => n + ' köp'), rest.n > 0 && text(`Övriga orter: ${rest.n} köp, ${kr(rest.kr)}`, '.mut.sm'), text('Orten som kunden skrev i kassan.', '.mut.sm'));
+  }
   function sellers(s) {
     if (!s.n) return pane('Mest sålt', text(nothing(s), '.mut'), s.last && !(s.period === '12m') && year());
     if (s.list) return pane('Sålt under perioden', list(s.list.map(o => row(o.name, kr(o.kr), [o.wood, short(o.day)].filter(Boolean).join(', ')))));
@@ -44,7 +50,7 @@ export async function statsPage(id, { h, frame, kr, api, CAT }) {
     const draw = () => {
       const { rows, rest } = s.top[tab], R = rows.map(r => tab === 'category' ? { ...r, name: cat(r.name) } : r), max = Math.max(...R.map(r => r.n)), best = R.filter(r => r.n === max);
       const lead = best.some(r => r.name === 'Okänt') || max < 2 ? '' : best.length === 1 ? `${best[0].name} säljer mest: ${max} av ${s.n} sålda` : best.length === 2 ? `${best[0].name} och ${best[1].name} säljer mest: ${max} var` : '';
-      box.replaceChildren(...[lead && h('p.lead', {}, lead), h('ul.rank', {}, R.map(r => h('li', {}, h('span', {}, r.name), h('span.mut.sm', {}, kr(r.kr)), h('div.track', {}, h('span.hbar', { style: `width:calc((100% - 72px)*${r.n / max})` }), h('b.b', {}, `${r.n} ${r.n === 1 ? 'såld' : 'sålda'}`))))), rest.n > 0 && text(`Övriga: ${many(rest.n, 'såld', 'sålda')}, ${kr(rest.kr)}`, '.mut.sm')].filter(Boolean));
+      box.replaceChildren(...[lead && h('p.lead', {}, lead), rank(R, n => many(n, 'såld', 'sålda')), rest.n > 0 && text(`Övriga: ${many(rest.n, 'såld', 'sålda')}, ${kr(rest.kr)}`, '.mut.sm')].filter(Boolean));
     }; draw();
     return pane('Mest sålt', h('div.seg', { role: 'group', 'aria-label': 'Visa per' }, T.map(([k, t]) => h('button', { type: 'button', 'aria-pressed': String(k === tab), onclick: e => { tab = k; e.target.parentElement.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === e.target))); draw(); } }, t))), box);
   }
@@ -71,7 +77,7 @@ export async function statsPage(id, { h, frame, kr, api, CAT }) {
       ...(s.before ? [] : [text('Jämförelse visas när det finns tillräckligt med historik.', '.mut.sm.hint')]),
       chart(s),
       pane('Att göra', s.todo.n ? [text(`${orders(s.todo.n)} väntar på upphämtning`), list(s.todo.stores.map(x => row(x.name || 'Okänd butik', String(x.n)))), h('a.btn.t', { href: '#/orders' }, 'Se beställningarna')] : text('Allt är upphämtat', '.mut')),
-      h('div.two', {}, sellers(s), pane('Har legat längst', s.oldest.length ? list(s.oldest.map(p => row(h('a', { href: '#/products/' + p.id }, p.name), days(p.days), kr(p.price)))) : text(s.undated ? 'Visas för varor som läggs in från och med nu.' : 'Inga varor till salu just nu', '.mut'), s.oldest.length > 0 && s.undated > 0 && text(`${many(s.undated, 'äldre vara', 'äldre varor')} saknar datum och visas inte.`, '.mut.sm'))),
+      h('div.two', {}, sellers(s), towns(s)), pane('Har legat längst', s.oldest.length ? list(s.oldest.map(p => row(h('a', { href: '#/products/' + p.id }, p.name), days(p.days), kr(p.price)))) : text(s.undated ? 'Visas för varor som läggs in från och med nu.' : 'Inga varor till salu just nu', '.mut'), s.oldest.length > 0 && s.undated > 0 && text(`${many(s.undated, 'äldre vara', 'äldre varor')} saknar datum och visas inte.`, '.mut.sm')),
       btn, more, text('Visar betalda beställningar. Inte bokföring.', '.mut.sm.hint'));
   }
   async function load() {

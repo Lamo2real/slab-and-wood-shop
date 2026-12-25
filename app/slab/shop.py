@@ -330,7 +330,7 @@ def checkout(x, p, f, err="") -> str:
         f'<input type="hidden" name="pris" value="{c["total"]}"><input type="hidden" name="visatfel" value="{esc(c["code"]) if bad else ""}">'
         f'<h2 class="d">1. Var vill du hämta?</h2><div class="opts">{"".join(option(i, s) for i, s in enumerate(pickup(x)))}</div>'
         f'<h2 class="d">2. Dina uppgifter</h2><div class="g2 one" style="gap:20px">{field("Namn", "namn", "text", "name", 100)}{field("Telefon", "telefon", "tel", "tel", 30)}</div>'
-        f'<div style="margin-top:20px">{field("E-post", "epost", "email", "email", 200)}</div>'
+        f'<div class="g2 one" style="gap:20px;margin-top:20px">{field("E-post", "epost", "email", "email", 200)}{field("Ort", "ort", "text", "address-level2", 60)}</div>'
         f'<h2 class="d" id="rabatt">3. Rabattkod</h2><div class="kod{" ja" if less else ""}"><label class="fld"><span>Har du en kod? Skriv den här</span>'
         f'<input name="kod" value="{esc(c["code"])}" maxlength="30" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>'
         f'<button class="btn o" name="anvand" value="1" formnovalidate formaction="/kassa/{p["slug"]}#rabatt">Använd</button>{code}</div>'
@@ -455,11 +455,17 @@ def shop_get(x, path: str, q: Query, kod: str = "") -> Page:
 
 
 # ---------- POST ----------
+def town(s: str) -> str:
+    """'118 20  STOCKHOLM' and 'stockholm' are the same town in the statistics. Empty if there is no letter in it."""
+    s = re.sub(r"\s+", " ", re.sub(r"^(SE?-)?[0-9]{3} ?[0-9]{2}(?![0-9])", "", s, flags=re.I)).strip().lower()
+    return re.sub(r"(^|[ -])([a-zåäöéü])", lambda m: m[1] + m[2].upper(), s) if re.search("[a-zåäöéü]", s) else ""
+
+
 def new_order(x, **data) -> dict:
     """A complete order row, so that every column exists in the table."""
     return {"id": x.store.next_id("order"), "ref": "NS-" + secrets.token_hex(4).upper(), "kind": "order", "created": js.iso(x.now()),
             "product_id": None, "product_name": "", "wood": "", "category": "", "amount": None, "rea": 0, "discount": 0, "discount_code": "", "discount_id": None, "dpk": "",
-            "store": "", "pay": "", "name": "", "phone": "", "email": "", "message": "", "status": "Ny", "test": 0, "paid": 0, "hidden": 0,
+            "store": "", "pay": "", "name": "", "phone": "", "city": "", "email": "", "message": "", "status": "Ny", "test": 0, "paid": 0, "hidden": 0,
             "token": "", "session": "", "expires": 0, "base": x.cfg.shop_url, **data}
 
 
@@ -491,7 +497,7 @@ def confirmed(x, t) -> Page:
 
 def shop_post(x, path: str, b: Query) -> Page:
     def t(k, n): return js.cut(js.trim(js.string(b.get(k))), n)
-    f = {"namn": t("namn", 100), "telefon": t("telefon", 30), "epost": t("epost", 200), "butik": t("butik", 60), "kod": t("kod", 30)}
+    f = {"namn": t("namn", 100), "telefon": t("telefon", 30), "epost": t("epost", 200), "ort": town(t("ort", 60)), "butik": t("butik", 60), "kod": t("kod", 30)}
     if path == "/fraga":
         return question(x, b, f, t("meddelande", 3000))
     if path == "/nyhetsbrev":
@@ -517,7 +523,7 @@ def buy(x, p, b, f) -> Page:
     def again(code, err): return Page(code, checkout(x, p, f, err))
     if b.get("anvand"):
         return Page(200, checkout(x, p, f), kod=f["kod"])
-    if not f["namn"] or not f["telefon"] or not MAIL.fullmatch(f["epost"]) or all(s["name"] != f["butik"] for s in pickup(x)):
+    if not f["namn"] or not f["telefon"] or not f["ort"] or not MAIL.fullmatch(f["epost"]) or all(s["name"] != f["butik"] for s in pickup(x)):
         return again(400, "Kontrollera att alla uppgifter är rätt ifyllda.")
     c = market.quote(x, p, f["kod"], f["epost"])
     if c.get("err") and b.get("visatfel") == c["code"]:  # the error was shown and the customer chose full price
@@ -533,7 +539,7 @@ def buy(x, p, b, f) -> Page:
     test, pay, d = 0 if stripe.live(x) else 1, stripe.connected(x), c.get("d") or {}  # test orders never touch the real stock
     o = new_order(x, product_id=p["id"], product_name=p["name"], wood=p["wood"], category=p["category"], amount=c["total"], rea=p["price"] - c["total"] - c["off"], discount=c["off"],
                   discount_code=c["code"] if c["off"] else "", discount_id=d.get("id"), dpk=d.get("dpk") or "", store=f["butik"], pay="Stripe" if pay else "Test",
-                  name=f["namn"], phone=f["telefon"], email=f["epost"], status=orders.WAITING if pay else "Ny", test=test,
+                  name=f["namn"], phone=f["telefon"], city=f["ort"], email=f["epost"], status=orders.WAITING if pay else "Ny", test=test,
                   token=secrets.token_hex(18), expires=x.now() // 1000 + 1860)
     if pay and orders.unpaid(x, f["epost"]) >= 3:
         return again(429, "Du har redan tre köp som väntar på betalning. Betala dem först, vänta en halvtimme eller ring oss.")

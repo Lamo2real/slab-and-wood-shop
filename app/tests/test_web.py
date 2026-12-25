@@ -301,6 +301,8 @@ class Local(unittest.TestCase):
         self.assertIn('<div class="page">', b.decode())
         r, b = self.go("GET", "/style.css")
         self.assertEqual(b, (entry.BASE / "public/style.css").read_bytes())
+        for host in ("", "admin."):  # one file for both apps
+            self.assertEqual(self.go("GET", "/sound.js", host)[1], (entry.BASE / "public/sound.js").read_bytes())
         self.assertEqual(self.go("GET", "/", x_viewer_host="admin.localhost")[1], self.go("GET", "/")[1])   # only the server sets it
         r, b = self.go("HEAD", "/img/hero.jpg")
         self.assertEqual((r.status, b), (200, b""))

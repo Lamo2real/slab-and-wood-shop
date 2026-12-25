@@ -269,7 +269,7 @@ class Run:
 # ---------- the script ----------
 def sid(s, a): s.sid = a.cookies[0].split(";")[0]
 def buy(r, slug, pris, note="", **x):
-    r.post("/kassa/" + slug, {"pris": pris, "butik": "Stockholm", "namn": "Test Kund", "telefon": "070-000 00 00", "epost": "kund@example.test", **x}, note=note)
+    r.post("/kassa/" + slug, {"pris": pris, "butik": "Stockholm", "namn": "Test Kund", "telefon": "070-000 00 00", "epost": "kund@example.test", "ort": "118 20  göteborg", **x}, note=note)
 def paid(s): s.page().update(status="complete", payment_status="paid")
 def success(r, note="tack"): r.get(lambda s: s.back("success"), note=note)
 def cancel(r, note="avbruten"): r.get(lambda s: s.back("cancel"), note=note)
@@ -284,9 +284,9 @@ def opening(r):
     for p in ("/", "/bordsplankor", "/kassa/bookmatch-ek", "/api/me", "/uploads/x.jpg", "/img/finns-inte.jpg", "/tack", "/avsluta", "/bekrafta?t=1.x"): r.get(p, note="closed")
     r.step("evil.example", "GET", "/"); r.step(ADM.upper(), "GET", "/api/start"); r.post("/fraga", {"namn": "A"}, note="closed")
     # Files, methods, origins and strange addresses
-    for p in ("/style.css", "/motion.js", "/style.css?v=1", "/img/hero.jpg", "/img/seal.png", "/font/Inter.woff2", "/font/SlabFacett.ttf", "/img/../style.css", "/img/%2e%2e/style.css",
+    for p in ("/style.css", "/motion.js", "/sound.js", "/style.css?v=1", "/img/hero.jpg", "/img/seal.png", "/font/Inter.woff2", "/font/SlabFacett.ttf", "/img/../style.css", "/img/%2e%2e/style.css",
               "/img/..%2fstyle.css", "/img/..%2f..%2fserver.js", "/img/", "//evil.example/style.css", "/img\\hero.jpg", "/./style.css", "/%", "/%zz", "/%ff", "/%25", "/%252e", "/server.js", "/STYLE", "/%C3%A5"): r.get(p)
-    for p in ("/", "/index.html", "/app.js", "/stats.js", "/app.css", "/app.webmanifest", "/sw.js", "/icon-180.png", "/img/hero.jpg", "/font/Inter.woff2", "/finns-inte", "/style.css", "/../data/shop.db", "/%2e%2e/data/shop.db",
+    for p in ("/", "/index.html", "/app.js", "/stats.js", "/sound.js", "/app.css", "/app.webmanifest", "/sw.js", "/icon-180.png", "/img/hero.jpg", "/font/Inter.woff2", "/finns-inte", "/style.css", "/../data/shop.db", "/%2e%2e/data/shop.db",
               "/uploads/..%2fsecret.key", "/uploads/../secret.key", "/server.js", "/%zz"): r.step("adm", "GET", p)
     for h, m, p in (("shop", "HEAD", "/"), ("shop", "HEAD", "/style.css"), ("adm", "HEAD", "/"), ("adm", "HEAD", "/api/start"), ("shop", "PUT", "/"), ("shop", "OPTIONS", "/"), ("adm", "POST", "/"), ("shop", "POST", "/style.css")): r.step(h, m, p)
     for h, p, o in (("shop", "/fraga", False), ("shop", "/fraga", "null"), ("shop", "/fraga", "https://" + SHOP), ("shop", "/fraga", "http://" + ADM), ("adm", "/api/login", "http://" + SHOP), ("adm", "/api/upload", False), ("shop", "/avsluta?t=1.x", False)):
@@ -358,7 +358,7 @@ def money(r):
     r.do(paid); success(r); r.api("products", note="stock untouched"); order(r, "PUT", {"status": "Avbruten"}); order(r, "PUT", {"status": "Ny"})
     r.api("stripe", "POST", {"key": KEY, "password": PASS}, note="live key"); r.get("/", cookie=""); r.api("stripe", "PUT", {"open": True}); r.get("/", cookie=""); r.do(lambda s: setattr(s, "pv", "")); r.get("/kassa/bookmatch-ek", note="live")
     # What the checkout refuses
-    for x in ({"pris": 1}, {"pris": "abc"}, {"epost": "x"}, {"butik": "Mars"}, {"butik": "Halmstad <x>", "namn": 'A "b"'}, {"namn": " "}, {"telefon": ""}): buy(r, "bookmatch-ek", x.pop("pris", 10000), note=str(x), **x)
+    for x in ({"pris": 1}, {"pris": "abc"}, {"epost": "x"}, {"butik": "Mars"}, {"butik": "Halmstad <x>", "namn": 'A "b"'}, {"namn": " "}, {"telefon": ""}, {"ort": " 12345 "}): buy(r, "bookmatch-ek", x.pop("pris", 10000), note=str(x), **x)
     buy(r, "breda-ekplankor", 1); buy(r, "finns-inte", 1); r.post("/finns-inte", {}); r.post("/kassa/bookmatch-ek", b"%zz=%&a", note="broken form"); r.step("shop", "PUT", "/kassa/bookmatch-ek")
     edit(r, "bookmatch-ek", stock=3); buy(r, "bookmatch-ek", 10000, namn="Åsa ~*' +&=é", epost="Kund@Example.test", note="ok"); r.api("orders"); r.api("products")
     success(r, "not paid yet"); r.do(lambda s: s.page().update(status="complete", payment_status="paid", amount_total=1)); success(r, "wrong amount"); r.do(lambda s: s.page().update(amount_total=1000000)); success(r); cancel(r, "already paid"); success(r)
@@ -366,7 +366,7 @@ def money(r):
     for st in ("Fel", None, "Besvarad", "Avbruten", "Avbruten", "Klar att hämta", "Hämtad"): order(r, "PUT", {"status": st})
     r.api("products", note="stock after cancel and undo"); buy(r, "bookmatch-ek", 10000, note="to cancel"); cancel(r); cancel(r); success(r, "after cancel"); order(r, "PUT", {"status": "Ny"}, note="undo cancel")
     order(r, "PUT", {"status": "Avbruten"}); edit(r, "bookmatch-ek", stock=0); order(r, "PUT", {"status": "Ny"}, note="no stock to take back"); r.get("/produkt/bookmatch-ek", note="sold"); r.get("/kassa/bookmatch-ek", note="sold"); r.get("/bordsplankor", note="sold"); edit(r, "bookmatch-ek", stock=2)
-    r.do(lambda s: setattr(s.stripe, "fail", 500)); r.post("/kassa/trissa-i-alm", {"pris": 4000, "butik": "Göteborg", "namn": "Test", "telefon": "1", "epost": "kund@example.test"}, note="Stripe down",
+    r.do(lambda s: setattr(s.stripe, "fail", 500)); r.post("/kassa/trissa-i-alm", {"pris": 4000, "butik": "Göteborg", "namn": "Test", "telefon": "1", "ort": "Malmö", "epost": "kund@example.test"}, note="Stripe down",
            keep=lambda s, a: s.v.update(cancel="/kassa-avbruten" + parse_qs(a.calls[0].split(" ")[-1])["cancel_url"][0].split("/kassa-avbruten")[1]))
     r.api("orders"); r.do(lambda s: setattr(s.stripe, "fail", 400)); buy(r, "soffbord-turkisk-valnot", 25000, note="Stripe refuses")
     r.do(lambda s: setattr(s.stripe, "fail", 1)); r.get(lambda s: s.v["cancel"], note="Stripe unreadable"); r.do(lambda s: setattr(s.stripe, "fail", 0)); r.api("orders"); r.api("products")
@@ -415,7 +415,7 @@ def letters(r):
     r.api("campaigns", "POST", {"subject": "Tidig", "heading": "b", "body": "c", "image": "", "link": "hem"}); r.api("campaigns/1/send", "POST", {"version": 1}, note="nobody to send to"); r.post("/nyhetsbrev", {"epost": "x"}); r.post("/nyhetsbrev", {"epost": "bot@example.test", "webb": "x"})
     r.post("/nyhetsbrev", {"epost": " Anna@example.test "}); r.mail(1, "confirm"); t = lambda s, e="anna@example.test": s.link(e, "bekrafta").split("t=")[1]; r.api("subscribers")
     r.get(lambda s: "/bekrafta?t=" + t(s), note="confirm page"); r.post("/bekrafta", lambda s: {"t": "9" + t(s)}, note="wrong sign"); r.post("/bekrafta", lambda s: {"t": t(s)}, note="confirm", keep=lambda s, a: s.v.update(code=re.search("HEJ-[A-Z2-9]{8}", a.text)[0])); r.mail(1, "code"); r.api("subscribers"); r.api("discounts")
-    buy(r, "trissa-i-alm", 3600, note="personal code, not first order", kod=lambda s: ""); r.post("/kassa/trissa-i-alm", lambda s: {"pris": 3600, "butik": "Stockholm", "namn": "Anna", "telefon": "1", "epost": "anna@example.test", "kod": s.v["code"]}, note="personal code"); r.do(paid); success(r); r.api("subscribers"); r.api("stats")
+    buy(r, "trissa-i-alm", 3600, note="personal code, not first order", kod=lambda s: ""); r.post("/kassa/trissa-i-alm", lambda s: {"pris": 3600, "butik": "Stockholm", "namn": "Anna", "telefon": "1", "ort": "upplands-VÄSBY", "epost": "anna@example.test", "kod": s.v["code"]}, note="personal code"); r.do(paid); success(r); r.api("subscribers"); r.api("stats")
     r.get("/", cookie=lambda s: "kod=" + s.v["code"], note="used personal code"); r.api("welcome", "PUT", {"on": 1, "kind": "amount", "value": 150, "daily": 400}); r.get("/", note="amount offer"); r.get("/nyhetsbrev", note="amount offer")
     for e in ("bo", "cia", "dan"): r.post("/nyhetsbrev", {"epost": e + "@example.test"}); r.mail(1, "confirm " + e)
     r.post("/bekrafta", lambda s: {"t": t(s, "bo@example.test")}, note="amount code"); r.mail(1, "amount code"); r.api("welcome", "PUT", {"on": 0, "kind": "percent", "value": 10, "daily": 400}); r.get("/", note="no offer"); r.get("/nyhetsbrev", note="no offer"); r.post("/bekrafta", lambda s: {"t": t(s, "cia@example.test")}, note="no code"); r.mail(0, "no code")

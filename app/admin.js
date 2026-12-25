@@ -109,7 +109,7 @@ async function route(req, path, b, secure) {
     if (m === 'DELETE') { if (id === me.id) throw new Bad('Du kan inte ta bort ditt eget konto'); run('DELETE FROM users WHERE id=?', id); return {}; }
   }
   if (t === 'orders') {
-    if (m === 'GET') { await sweep().catch(() => {}); return { body: all('SELECT id,ref,kind,created,product_name,amount,store,pay,name,phone,email,message,status,test,paid,rea,discount,discount_code FROM orders WHERE hidden=0 ORDER BY id DESC LIMIT 500') }; }
+    if (m === 'GET') { await sweep().catch(() => {}); return { body: all('SELECT id,ref,kind,created,product_name,amount,store,pay,name,phone,city,email,message,status,test,paid,rea,discount,discount_code FROM orders WHERE hidden=0 ORDER BY id DESC LIMIT 500') }; }
     const o = get('SELECT * FROM orders WHERE id=? AND hidden=0', id); if (!o) throw new Bad('Finns inte längre', 404);
     if (o.status === 'Väntar på betalning') throw new Bad('Kunden betalar just nu. Vänta tills betalningen är klar.');
     if (m === 'PUT') tx(() => {

@@ -14,7 +14,7 @@ def order(day, amount, **x):
     n = next(nr)
     return {"kind": "order", "test": 0, "paid": 1, "status": "Hämtad", "created": day if len(day) > 10 else day + "T10:00:00.000Z",
             "amount": amount, "product_id": n + 100, "product_name": f"P{n}", "wood": "Ek", "category": "bordsplankor",
-            "store": "Stockholm", "email": "", "discount": 0, "discount_code": "", **x}
+            "store": "Stockholm", "city": "", "email": "", "discount": 0, "discount_code": "", **x}
 
 
 def prod(id, **x):
@@ -37,7 +37,7 @@ class Stats(unittest.TestCase):
             json.dumps(s, allow_nan=False)
 
     def test_key_order(self):
-        self.assertEqual(list(st()), "period today from to any first last total net n before bars todo list top oldest undated waits typical time share stores codes repeat news cancelled".split())
+        self.assertEqual(list(st()), "period today from to any first last total net n before bars todo list top oldest undated waits typical time share cities stores codes repeat news cancelled".split())
 
     def test_only_real_paid_uncancelled_orders_count_after_discount(self):
         s = st(orders=[order("2026-05-19", 10000), order("2026-05-18", 8500, discount=1500, discount_code="HOST15"),
@@ -50,6 +50,12 @@ class Stats(unittest.TestCase):
         self.assertIsNone(s["top"])
         # personal codes are never shown
         self.assertEqual(s["codes"], [{"name": "Välkomstkoder", "n": 2, "kr": 300}, {"name": "HOST15", "n": 1, "kr": 1500}])
+
+    def test_towns(self):
+        s = st(orders=[order("2026-05-19", 100 + i, city=c) for i, c in enumerate(["Lund", "", "Umeå", "Lund", "", "", "A", "B", "C"])]
+               + [order("2026-05-19", 9, city="Kiruna", test=1), order("2026-05-19", 9, city="Kiruna", status="Avbruten"), order("2020-05-19", 9, city="Kiruna")])["cities"]
+        self.assertEqual([(r["name"], r["n"]) for r in s["rows"]], [("Lund", 2), ("C", 1), ("B", 1), ("A", 1), ("Umeå", 1)])
+        self.assertEqual(s["rest"], {"n": 3, "kr": 310})  # unknown comes last, also when it is the largest
 
     def test_months_follow_swedish_time(self):
         def n(t, period):
