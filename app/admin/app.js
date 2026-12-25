@@ -178,6 +178,7 @@ async function collection(k, id) {
 }
 function editor(k, K, cur) {
   const d = structuredClone(cur), isNew = !cur.id, back = '#/' + k, own = {};
+  if (d.unit === 'På förfrågan') d.amount = null; // an old row may hide an amount, and saving must not publish it
   const f = h('form.f', { oninput: () => dirty = true, onsubmit: act(async () => {
     const b = { ...d }; for (const x of K.f) if (!x.c) { const el = f.elements[x.k]; b[x.k] = x.t === 'own' ? own[x.k].get() : x.t === 'sw' ? (el.checked ? 1 : 0) : x.num ? tidy(el.value) : el.value; }
     const r = await api(isNew ? k : `${k}/${cur.id}`, isNew ? 'POST' : 'PUT', b); dirty = false; toast('Sparat'); if (isNew) location.hash = `${back}/${r.id}`; else await go();
@@ -213,7 +214,7 @@ const offers = (tab, ...c) => frame('campaigns', h('div.top', {}, h('h1', {}, 'E
 // ---------- sale prices: on one product, several or everything ----------
 const cut = (p, k, v) => k === 'price' ? v : p - (k === 'percent' ? Math.floor(p * v / 100) : v), saleOn = s => s.active && s.starts <= iso(new Date()) && (!s.ends || s.ends >= iso(new Date()));
 const pricePair = (was, now) => h('span.pp', {}, h('s', {}, h('span.vh', {}, 'Ordinarie pris '), kr(was)), ' ', h('b', {}, h('span.vh', {}, 'Reapris '), kr(now)));
-const tidy = v => { const s = v.trim().replace(/\s*(kr|:-|%)$/i, '').replace(/(,|(\d{3})\.)00$/, '$2'); return /^[1-9]\d{0,2}([.\s]\d{3})+$/.test(s) ? s.replace(/[.\s]/g, '') : s; }; // "10.900 kr", "10 900:-" and "10900,00" all mean 10900. "12.00" and "12 00" stay as they are, and the server refuses them
+const tidy = v => { const s = v.trim().replace(/\s*(kr|:-|%)$/i, '').replace(/(,|(\d{4}|\s\d{3})\.)00$/, '$2'); return /^[1-9]\d{0,2}([.\s]\d{3})+$/.test(s) ? s.replace(/[.\s]/g, '') : s; }; // "10.900 kr", "10 900:-" and "10900,00" all mean 10900. "12.00", "100.00" and "12 00" stay as they are, and the server refuses them
 const saleName = (s, P) => s.everything ? 'Alla produkter' : s.products.length === 1 ? P.find(p => p.id === s.products[0])?.name || 'Borttagen produkt' : s.products.length + ' produkter';
 async function sales(id) {
   const [rows, all] = await Promise.all([api('sales'), api('products')]), P = all.filter(p => p.buy_online && p.price > 0), one = /^ny-(\d+)$/.exec(id || '');
