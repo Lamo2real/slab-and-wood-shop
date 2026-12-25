@@ -49,7 +49,7 @@ before(async () => {
 });
 after(() => { child.kill(); stripe.close(); stripe.closeAllConnections(); rmSync(D, { recursive: true }); });
 
-test('shop is open before anything is set up', async () => { for (const p of ['/', '/bordsplankor', '/kassa/bookmatch-ek']) { const r = await page(p); assert.equal(r.code, 200); assert.doesNotMatch(r.t, /Vi öppnar snart/); } assert.match((await page('/kassa/bookmatch-ek')).t, /Inga pengar dras/); });
+test('shop is open before anything is set up', async () => { for (const p of ['/', '/bordsplankor', '/kassa/bookmatch-ek']) { const r = await page(p); assert.equal(r.code, 200); assert.doesNotMatch(r.t, /Webbshoppen är stängd just nu/); } assert.match((await page('/kassa/bookmatch-ek')).t, /Inga pengar dras/); });
 test('admin and shop are separate addresses', async () => {
   assert.equal((await req(SHOP, '/api/me')).code, 404); assert.equal((await req('evil.example', '/')).code, 421);
   for (const p of ['products', 'orders', 'stripe', 'users', 'settings']) assert.equal((await api(p)).code, 401, p);
@@ -101,7 +101,9 @@ test('prices, hours, news and notices reach the shop', async () => {
 });
 test('image upload checks the real content', async () => { const up = b => req(ADM, '/api/upload', { method: 'POST', body: b, cookie: sid }); assert.equal((await up('<svg onload=alert(1)>')).code, 400); const r = await up(readFileSync(import.meta.dirname + '/public/img/hero.jpg')); assert.equal(r.code, 200); assert.equal((await page(r.j.url)).h['content-type'], 'image/jpeg'); });
 test('the shop can be closed and opened without Stripe', async () => {
-  assert.equal((await api('stripe', 'PUT', { open: false })).j.open, false); const r = await page('/', { cookie: '' }); assert.equal(r.code, 503); assert.match(r.t, /Vi öppnar snart/);
+  assert.equal((await api('stripe', 'PUT', { open: false })).j.open, false); const r = await page('/', { cookie: '' }); assert.equal(r.code, 503); assert.match(r.t, /Webbshoppen är stängd just nu/); const s = (await api('settings')).j;
+  assert.equal((await api('settings', 'PUT', { special_title: 'Jul & nyår', special_rows: 'Alla butiker: Stängt' })).code, 200); assert.match((await page('/', { cookie: '' })).t, /<h2 class="d">Jul &#38; nyår<\/h2>.*<li><span>Alla butiker<\/span><b class="b">Stängt<\/b><\/li>.*Besök oss/s);
+  assert.equal((await api('settings', 'PUT', { special_title: s.special_title, special_rows: s.special_rows })).code, 200);
   assert.equal((await api('stripe', 'PUT', { open: true })).j.open, true); assert.equal((await page('/', { cookie: '' })).code, 200);
 });
 test('only a restricted Stripe key is accepted', async () => {

@@ -72,6 +72,7 @@ Change the `default` in `infra/variables.tf` through a pull request:
 
 - `search_visible`: search engines may show the shop.
 - `domain`: then add the records from the Terraform output `certificate_records` by hand where the DNS is. When the certificate is issued, set `domain_live`, and point the domain, `www` and `admin` to CloudFront.
+- Links to the former site keep working: `OLD` in `app/slab/shop.py` leads each old address to the page that replaced it.
 - `zone_id`: leave it empty. The pipeline has no rights in Route 53, so every deploy would fail. To use it, a person with admin access must first give the role in `infra/bootstrap` rights to that one zone.
 
 ### Restore the database

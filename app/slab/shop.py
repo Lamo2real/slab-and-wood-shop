@@ -70,7 +70,8 @@ def tag(c, big=False) -> str:
     return f'<span class="rea{" big" if big else ""}"><small>30-dagarspris <s>{kr(c["was"])}</s></small> <b><span class="vh">Nu </span>{kr(c["price"])}</b></span>'
 
 
-def plain(p) -> str: return esc(p["price_text"] or ("" if p["price"] else "På förfrågan")) or kr(p["price"])
+def plain(p) -> str:  # a typed price never breaks inside a number
+    return re.sub(r"(?<=[0-9]) (?=[0-9]|kr)", "&nbsp;", esc(p["price_text"] or ("" if p["price"] else "På förfrågan"))) or kr(p["price"])
 
 
 def price(x, p) -> str:
@@ -114,13 +115,33 @@ def card(x, p) -> str:
             f'<p>{esc(p["fit"] or p["wood"])}</p><p class="mut sm">{esc(p["size"])}{"" if can_buy(p) else f"<br>{price(x, p)}"}</p>{buy_btn(x, p, True)}</div>')
 
 
-def stores(x, c=None) -> str:
+def store(s) -> str:
+    hours = "".join(f'<li><span>{d}</span><span class="b">{esc(h)}</span></li>' for d, h in zip(DAYS, s["hours"]) if h)
+    link = ('<a class="u b" href="/kontakt">Boka tid →</a>' if s["booking"] else
+            f'<a class="u b" href="https://www.google.com/maps/search/?api=1&query={js.encode(s["address"])}">Hitta hit →</a>')
+    return f'<div class="store"><h3 class="d">{esc(s["name"])}</h3><p class="mut">{esc(s["address"])}</p><ul class="hrs">{hours}</ul>{link}</div>'
+
+
+def stores(x, c=None) -> str: return f'<div class="g4 one">{"".join(map(store, shops(x)))}</div>'
+
+
+def unusual(x) -> str:
+    """Goes above the ordinary hours while other hours apply."""
+    t = setting(x, "special_title")
+    return f'<p class="msg"><b class="b">Avvikande tider:</b> {esc(t)}. <a class="u" href="/butiker#avvikande">Se tiderna →</a></p>' if t else ""
+
+
+def towns(x, c=None) -> str:
+    """Where goods can be collected: "A, B eller C"."""
+    a = [esc(s["name"]) for s in pickup(x)]
+    return " eller ".join(filter(None, [", ".join(a[:-1]), *a[-1:]])) or "butik"
+
+
+def footer_shops(x, c) -> str:
     def one(s):
-        hours = "".join(f'<li><span>{d}</span><span class="b">{esc(h)}</span></li>' for d, h in zip(DAYS, s["hours"]) if h)
-        link = ('<a class="u b" href="/kontakt">Boka tid →</a>' if s["booking"] else
-                f'<a class="u b" href="https://www.google.com/maps/search/?api=1&query={js.encode(s["address"])}">Hitta hit →</a>')
-        return f'<div class="store"><h3 class="d">{esc(s["name"])}</h3><p class="mut">{esc(s["address"])}</p><ul class="hrs">{hours}</ul>{link}</div>'
-    return f'<div class="g4 one">{"".join(map(one, shops(x)))}</div>'
+        m = re.search(r", *([^,0-9]+)$", s["address"])
+        return f'<li>{esc(s["name"])}{", bokad tid" if s["booking"] else ", " + esc(m[1]) if m else ""}</li>'
+    return "".join(map(one, shops(x)))
 
 
 def week(x, c) -> str:
@@ -234,11 +255,12 @@ def special_hours(x, c) -> str:
     for l in filter(None, setting(x, "special_rows").split("\n")):
         day, *hours = re.split("(?<![0-9]):|:(?![0-9])", l, maxsplit=1)  # not inside a time such as 10:00
         rows += f'<li><span>{esc(day)}</span><b class="b">{esc(js.trim("".join(hours)))}</b></li>'
-    return (f'<section class="pad" style="padding-top:72px;padding-bottom:88px"><div class="sage row panel"><div class="c5"><h2 class="d">{esc(title)}</h2>'
+    return (f'<section class="pad" id="avvikande" style="padding-top:72px;padding-bottom:88px"><div class="sage row panel"><div class="c5"><h2 class="d">{esc(title)}</h2>'
             f'<p style="margin-top:16px;max-width:380px">{esc(setting(x, "special_text"))}</p></div><div class="s7"><ul class="spec" style="--line:#141514">{rows}</ul></div></div></section>')
 
 
-SLOT = {"NOTICE": notice, "STORES": stores, "WEEK": week, "FEATURED": featured, "HEROPRICE": hero_price, "RANGE": range_, "CHIPS": chips, "PLANKS": planks,
+SLOT = {"NOTICE": notice, "STORES": lambda x, c: unusual(x) + stores(x), "PICKUP": towns, "SHOPS": footer_shops, "BASE": lambda x, c: x.cfg.shop_url,
+        "WEEK": week, "FEATURED": featured, "HEROPRICE": hero_price, "RANGE": range_, "CHIPS": chips, "PLANKS": planks,
         "FURNITURE": furniture, "TOPS": tops, "SPECCHIPS": special_chips, "SPECIAL": special, "PCHIPS": price_chips, "PRICES": price_list, "POSTS": posts,
         "SPECIAL_HOURS": special_hours}
 ICON = {"leaf": "M5 20C4 11 10 4 20 4c0 10-5 16-13 16M4 21 14 10M9 15.500V11M9 15.500h4.500", "tree": "M12 21v-5M12 3 7 9.500h2.500L5 16h14l-4.500-6.500H17z",
@@ -288,19 +310,30 @@ def product_box(x, p, waiting, mine=None) -> str:
         return f'<p class="price">{price(x, p)}</p>{info}<a class="btn xl" href="{ask(p)}">Fråga oss <span>→</span></a>'
     shown = sale_tag(x, p, True) or kr(sale.cost(x, p)["price"] if p["stock"] > 0 else p["price"])
     button = f'<a class="btn xl" href="/kassa/{p["slug"]}">Köp nu <span>→</span></a>' if p["stock"] > 0 else f'<a class="btn xl" href="/kassa/{p["slug"]}">Fortsätt ditt köp <span>→</span></a>' if mine else '<span class="btn xl sold">Såld</span>'
-    return (f'<p class="price">{shown}</p>{info}{button}<ul class="ok"><li>Hämta i Stockholm, Göteborg eller Halmstad</li><li>14 dagars ångerrätt när du köper online</li>'
+    return (f'<p class="price">{shown}</p>{info}{button}<ul class="ok"><li>Hämta i {towns(x)}</li><li>14 dagars ångerrätt när du köper online</li>'
             '<li>Osäker på måtten? <a class="u nb" href="tel:0707818046">Ring 070-781 80 46</a></li></ul>')
+
+
+def share(x, p) -> str:
+    """What a link to the product shows in a chat or on Facebook."""
+    cost = plain(p) if not can_buy(p) else kr(sale.cost(x, p)["price"]) if buyable(p) else ""
+    d = ". ".join(filter(None, [cost, esc(p["descr"] or p["size"])])) or esc(p["name"])
+    return (f'<meta name="description" content="{d}"><meta property="og:title" content="{esc(p["name"])}"><meta property="og:description" content="{d}">'
+            f'<meta property="og:image" content="{x.cfg.shop_url}{esc(p["images"][0] if p["images"] else "/img/hero.jpg")}">')
+
+
+def zoom(src, n, html) -> str: return f'<a class="im zoom" href="{esc(src)}" aria-label="Förstora bild {n}">{html}</a>' if src else ""
 
 
 def product_page(x, p, waiting, mine=None) -> str:
     url = "mobler" if p["category"] == "bordsskivor" else p["category"]
     more = [q for q in products(x, "bordsplankor") if q["id"] != p["id"] and q["stock"] > 0][:3]
-    thumbs = "".join(f'<div>{im(i, p["name"])}</div>' for i in p["images"][1:])
+    thumbs = "".join(f'<div>{zoom(i, n, im(i, p["name"]))}</div>' for n, i in enumerate(p["images"][1:], 2))
     others = (f'<section class="sec"><div class="head"><h2 class="d">Fler bordsplankor</h2><a class="u" href="/bordsplankor">Alla bordsplankor →</a></div>'
               f'<div class="g3 one">{"".join(card(x, q) for q in more)}</div></section>') if more else ""
     rows = [("Träslag", esc(p["wood"])), ("Mått", esc(p["size"])), *details(p)]
     return (f'<div class="crumb"><a href="/sortiment">Sortiment</a>  /  <a href="/{url}">{BACK.get(p["category"], "")}</a>  /  {esc(p["name"])}</div>'
-            f'<section class="pad" style="padding-top:28px"><div class="row"><div class="c7"><div style="aspect-ratio:4/5;overflow:hidden">{pic(p)}</div>{f"<div class=\"thumbs\">{thumbs}</div>" if len(p["images"]) > 1 else ""}</div>'
+            f'<section class="pad" style="padding-top:28px"><div class="row"><div class="c7"><div style="aspect-ratio:4/5;overflow:hidden">{zoom(p["images"][0] if p["images"] else "", 1, pic(p))}</div>{f"<div class=\"thumbs\">{thumbs}</div>" if len(p["images"]) > 1 else ""}</div>'
             f'<div class="c5"><h1 class="d" style="font-size:clamp(44px,5.6cqw,72px)">{esc(p["name"])}</h1><p style="margin:16px 0 28px">{lines(p["descr"])}</p>'
             f'<div class="box">{product_box(x, p, waiting, mine)}</div>{spec(rows)}</div></div></section>{others}')
 
@@ -327,14 +360,14 @@ def checkout(x, p, f, err="", mine=None) -> str:
     live, pays = stripe.live(x), stripe.connected(x)
     test = "" if live else '<p class="msg" style="margin:20px 0 0"><b class="b">Testläge.</b> Inga pengar dras. Inget beställs eller reserveras.</p>'
     fel = " data-fel" if "namn" in f and "kvar" not in f else ""  # answers a form just sent, so the page may sound like a failure
-    alert = f'<p class="msg" role="alert"{fel} style="margin:12px 0 0">{esc(err)}</p>' if err else ""
+    alert = f'<p class="msg" id="fel" tabindex="-1" role="alert"{fel} style="margin:12px 0 0">{esc(err)}</p>' if err else ""
     told = ("Du har redan börjat betala. Tryck på Betala för att fortsätta, eller ändra dina uppgifter först." if "kvar" in f else
             "Du har redan köpt den här varan. Betalar du igen köper du en till." if f.get("igen") else "")
     told = f'<p class="msg" role="status" style="margin:12px 0 0">{told}</p>' if told else ""
     more = '<input type="hidden" name="igen" value="1">' if f.get("igen") else ""
     code = f'<p class="kfel" role="alert"{fel}>{esc(bad)}</p>' if bad else f'<p class="kja" role="status">Koden är inlagd. Du sparar {kr(less)}.</p>' if less else ""
     body = (
-        f'<main class="kassa"><form class="l" method="post" action="/kassa/{p["slug"]}"><h1 class="d">Kassa</h1>{test}{told}{alert}'
+        f'<main class="kassa"><form class="l" method="post" action="/kassa/{p["slug"]}#fel"><h1 class="d">Kassa</h1>{test}{told}{alert}'
         '<button class="hp" tabindex="-1" aria-hidden="true">Betala</button>'  # Enter in a field pays; it must not press "Använd"
         f'<input type="hidden" name="pris" value="{c["total"]}"><input type="hidden" name="visatfel" value="{esc(c["code"]) if bad else ""}"><input type="hidden" name="test" value="{0 if live else 1}">{more}'
         f'<h2 class="d">1. Var vill du hämta?</h2><div class="opts">{"".join(option(i, s) for i, s in enumerate(pickup(x)))}</div>'
@@ -348,7 +381,7 @@ def checkout(x, p, f, err="", mine=None) -> str:
         f'<aside class="r"><div class="it"><div class="im">{pic(p)}</div><div><h3 class="d">{esc(p["name"])}</h3><p class="sm" style="margin-top:6px">{esc(p["size"])}</p></div></div>'
         f'<ul class="spec" style="--line:#141514">{f"<li><span>30-dagarspris</span><b class=\"b\"><s>{kr(was)}</s></b></li>" if was else ""}'
         f'<li><span>{"Reapris" if was else "Pris"}</span><b class="b">{kr(now["price"])}</b></li><li><span>Hämta i butik</span><b class="b">0 kr</b></li>'
-        f'{f"<li><span>Rabatt {esc(c["code"])}</span><b class=\"b\">−{kr(less)}</b></li>" if less else ""}<li class="tot"><span>Att betala</span><b class="b">{kr(c["total"])}</b></li></ul>'
+        f'{f"<li><span>Rabatt {esc(c["code"])}</span><b class=\"b\">−{kr(less)}</b></li>" if less else ""}<li class="tot"><span>Att betala inkl. moms</span><b class="b">{kr(c["total"])}</b></li></ul>'
         '<p class="sm" style="margin-top:20px">Frågor? <a class="u nb" href="tel:0707818046">070-781 80 46</a></p></aside></main>')
     return render(x, "kassa", BACK=f'<a class="u" href="{href(p)}">Tillbaka</a>', BODY=body)
 
@@ -357,8 +390,11 @@ def thanks(x, o) -> Page:
     if o["test"]:
         return simple(x, "Testköp", "Testköpet är klart", f'<p class="lead">Det här var ett test. Inga pengar har dragits, och {esc(o["product_name"])} är inte reserverad.</p>'
                       f'<p style="margin-top:20px">Ordernummer: <b class="b">{o["ref"]}</b></p><p style="margin-top:20px">Vill du köpa på riktigt? <a class="u nb" href="tel:0707818046">Ring 070-781 80 46</a></p>')
+    s = next((s for s in shops(x) if s["name"] == o["store"]), None)
     return simple(x, "Tack", "Tack för din beställning", f'<p class="lead">{esc(o["product_name"])} är reserverad åt dig. Hämtas i {esc(o["store"])}.</p>'
-                  f'<p style="margin-top:20px">Ordernummer: <b class="b">{o["ref"]}</b></p>')
+                  '<p style="margin-top:20px"><b class="b">Vänta tills vi hör av oss innan du åker.</b></p>'
+                  f'<p style="margin-top:20px">Ordernummer: <b class="b">{o["ref"]}</b></p>{f"<p>Betalt: <b class=\"b\">{kr(o["amount"])}</b></p>" if o.get("amount") else ""}'
+                  f'<p style="margin:20px 0 40px">Frågor? <a class="u nb" href="tel:0707818046">Ring 070-781 80 46</a></p>{unusual(x) + store(s) if s else ""}')
 
 
 def own_page(o) -> str: return f"/tack?o={o['ref']}&t={o['token']}"
@@ -367,10 +403,11 @@ def bought(o) -> bool: return bool(o and o["paid"] and not o["test"])
 
 def closed(x) -> str:
     visit = re.sub(r'<a class="u b" href="/kontakt">.*?</a>', '<a class="u b" href="tel:0707818046">Ring och boka →</a>', stores(x), count=1)
-    body = (f'<main><section class="h2o"><div class="tx"><h1 class="d">Vi öppnar snart</h1><p class="lead">Vår nya webbshop är nästan klar. Under tiden är du varmt välkommen till våra butiker.</p>'
+    special = special_hours(x, None).replace("padding-bottom:88px", "padding-bottom:0", 1)  # the section below brings its own space
+    body = (f'<main><section class="h2o"><div class="tx"><h1 class="d">Webbshoppen är stängd just nu</h1><p class="lead">Vi öppnar igen snart. Under tiden är du varmt välkommen till våra butiker.</p>'
             f'<a class="btn xl" href="tel:0707818046">{icon("leaf")}Ring oss</a><p class="mut">070-781 80 46</p></div><div class="ph"><img src="/img/hero.jpg" alt="Runt matbord i massivt trä"></div></section>'
-            f'<section class="sec" style="padding-bottom:var(--sec)"><div class="head"><h2 class="d">Besök oss</h2></div>{visit}</section></main>')
-    return V["kassa"].replace("{{BACK}}", "", 1).replace("<title>Kassa", "<title>Öppnar snart", 1).replace("{{BODY}}", body, 1)
+            f'{special}<section class="sec" style="padding-bottom:var(--sec)"><div class="head"><h2 class="d">Besök oss</h2></div>{visit}</section></main>')
+    return V["kassa"].replace("{{BACK}}", "", 1).replace("<title>Kassa", "<title>Stängt just nu", 1).replace("{{BODY}}", body, 1)
 
 
 def no_mail(x) -> bool:
@@ -406,6 +443,39 @@ def dress(x, path, html, kod) -> str:
 
 
 # ---------- GET ----------
+# The addresses of the shop's former site, by the page that has taken their place.
+OLD = {f"/{old}": new for new, all_ in {
+    "/butiker": "oppetider",
+    "/aktuellt": "nyheter",
+    "/mobler": "mobler-till-salu",
+    "/specialtra": "specialtra-2 category/produkter/specialtra",
+    "/prislista": "bestallningssortiment category/produkter/bestallningsvaror",
+    "/specialtra#gitarr": "gitarramnen gitarrvirke category/produkter/gitarramnen",
+    "/specialtra#kniv": "knivamnen",
+    "/mobler#bordsskivor": "bordskiva-amerikansk-valnot category/produkter/bordsskivor",
+    "/bordsplankor": "breda-ekplankor alm-slab alm-slab-2 bookmatch-amerikansk-valnot bookmatch-bergsask bookmatch-bergsask-2 soffbord-planka-bergsask soffbord-planka-bergsask-2 category/produkter/bordsplankor",
+    "/prislista#Alm": "bergsalm-okantad",
+    "/prislista#Ek": "amerikansk-ek amerikansk-ek-2 ek-okantad-ab-kvalitet",
+    "/prislista#K%C3%B6rsb%C3%A4r": "amerikansk-black-cherry amerikansk-black-cherry-extra-prime",
+    "/prislista#L%C3%B6nn": "lonn-okantad",
+    "/prislista#Mahogny": "sapeli-kantad-okantad",
+    "/prislista#Mappa%20Burl": "mappa-burl",
+    "/prislista#Saman": "saman-monkey-pod-okantad",
+    "/prislista#Valn%C3%B6t": "amerikansk-valnot-okantad-extra-breda amerikansk-valnot-extra-prime-boules amerikansk-valnot-kantad-fas-f1",
+    "/prislista#Wenge": "wenge-kantad",
+    "/prislista#Zebrano": "zebrano-kantad",
+    "/sortiment": "category/produkter/lagersortiment",
+}.items() for old in all_.split()}
+
+
+def moved(path) -> str | None:
+    """The new address of an old one, or of one that ends with a slash. Only plain paths, so nobody is sent to another site."""
+    p = path.removesuffix("/")
+    if not re.fullmatch(r"(/[a-z0-9_-]+)+", p):
+        return None
+    return OLD.get(p) or ("/prislista" if p.startswith("/tag/") else p if p != path else None)
+
+
 def missing(x) -> Page:
     return simple(x, "Sidan finns inte", "Sidan finns inte", '<p class="lead">Den kan ha flyttats eller tagits bort.</p><a class="btn" style="margin-top:28px" href="/bordsplankor">Se bordsplankor</a>', 404)
 
@@ -465,11 +535,19 @@ def after_payment(x, path, q) -> Page:
 
 def contact(x, q) -> Page:
     p = by_id(x, q.get("produkt"))
-    sent = '<p class="msg" role="status">Tack! Ditt meddelande är skickat, vi svarar så snart vi kan.</p>' if q.has("skickat") else ""
+    sent = '<p class="msg" id="svar" tabindex="-1" role="status">Tack! Ditt meddelande är skickat, vi svarar så snart vi kan.</p>' if q.has("skickat") else ""
     return Page(200, render(x, "kontakt", FORMMSG=sent, ASKID=p["id"] if p else "", ASKTEXT=esc(f"Hej! Jag är intresserad av {p['name']}.") if p else ""))
 
 
+def refused(x, b, f, msg, code, err) -> Page:
+    """The contact page again, with all that the customer wrote."""
+    return Page(code, render(x, "kontakt", FORMMSG=f'<p class="msg" id="svar" tabindex="-1" role="alert" data-fel>{err}</p>', ASKID=esc(b.get("produkt")), ASKNAME=esc(f["namn"]),
+                             ASKMAIL=esc(f["epost"]), ASKTEXT=esc(msg)))
+
+
 def shop_get(x, path: str, q: Query, kod: str = "", kop: str = "") -> Page:
+    if to := moved(path):
+        return Page(301, to=to)
     if path == "/nyhetsbrev":
         return newsletter(x, q)
     if path == "/bekrafta":
@@ -485,7 +563,7 @@ def shop_get(x, path: str, q: Query, kod: str = "", kop: str = "") -> Page:
         mine = orders.mine(x, kop, p["id"]) if kop and p else None
         open_ = mine if mine and mine["status"] == orders.WAITING else None
         if p and m[1] == "produkt":
-            return Page(200, bar_buys(p, render(x, "tom", TITLE=esc(p["name"]), BODY=product_page(x, p, q.has("bevakar"), open_))))
+            return Page(200, bar_buys(p, render(x, "tom", TITLE=esc(p["name"]), META=share(x, p), BODY=product_page(x, p, q.has("bevakar"), open_))))
         if p and can_buy(p):
             if open_:  # back from the payment page: their own details, and no "sold"
                 return Page(200, checkout(x, p, {"namn": open_["name"], "telefon": open_["phone"], "epost": open_["email"], "ort": open_["city"], "butik": open_["store"],
@@ -518,9 +596,9 @@ def question(x, b, f, msg) -> Page:
     if b.get("webb"):  # only robots fill in the hidden field
         return Page(303, to="/kontakt?skickat")
     if not f["namn"] or not MAIL.fullmatch(f["epost"]) or not msg:
-        return simple(x, "Något saknas", "Något saknas", '<p class="lead">Fyll i namn, en giltig e-postadress och ett meddelande.</p><a class="btn" style="margin-top:28px" href="/kontakt">Tillbaka</a>', 400)
+        return refused(x, b, f, msg, 400, "Fyll i namn, en giltig e-postadress och ett meddelande.")
     if not (x.store.allow("q" + js.ascii_lower(f["epost"]), 3, HOUR, sliding=False) and x.store.allow("q*", 30, HOUR, sliding=False)):
-        return simple(x, "Försök senare", "Meddelandet skickades inte", '<p class="lead">Vi har fått många meddelanden på kort tid. Försök igen om en timme eller ring oss.</p><a class="btn" style="margin-top:28px" href="tel:0707818046">Ring oss</a>', 429)
+        return refused(x, b, f, msg, 429, "Meddelandet skickades inte. Vi har fått många meddelanden på kort tid. Försök igen om en timme eller ring oss.")
     p = next((p for p in x.rows("PRODUCT") if p["id"] == js.ident(b.get("produkt"))), None)  # hidden products too
     orders.question(x, new_order(x, kind="question", product_id=p["id"] if p else None, product_name=p["name"] if p else "", name=f["namn"], email=f["epost"], message=msg))
     return Page(303, to="/kontakt?skickat")
