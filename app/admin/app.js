@@ -3,7 +3,7 @@ addEventListener('dragstart', e => { if (e.target.closest?.('a,img')) e.preventD
 const Sound = typeof ClickSounds === 'undefined' ? { fail() { }, muted: () => false, label() { }, mute() { } } : ClickSounds; // the app works without its sounds
 const busy = (b, on) => { b.disabled = on; b.setAttribute('aria-busy', on); }; // busy is not refused: a second click is no failure
 const $ = s => document.querySelector(s), app = $('#app');
-const I = { sound: 'M4 9.500h4l5-4v13l-5-4H4zM16.500 9a4 4 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11', orders: 'M4 4h16v16H4zM4 14h5l1.500 2.500h3L15 14h5M8 8h8', products: 'M3.500 16.500 15 3.500l5.500 4L9 20.500zM8 15.500l6.500-7.500', prices: 'M4 5h16M4 10h16M4 15h10M4 20h7', stats: 'M4 20h16M6 20v-7h3v7M10.500 20V5h3v15M15 20V9.500h3V20', stores: 'M4 10v10h16V10M3 10l2-6h14l2 6zM10 20v-6h4v6', posts: 'M5 20C4 11 10 4 20 4c0 10-5 16-13 16M4 21 14 10', pay: 'M12 21v-5M12 3 7 9.500h2.500L5 16h14l-4.500-6.500H17z', campaigns: 'M3 6h18v13H3zM3 7l9 7 9-7', users: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-5 4-7 8-7s8 2 8 7', more: 'M4 7h16M4 12h16M4 17h16', down: 'M12 4v11M7 11l5 5 5-5M4 20h16', eye: 'M2 12c3-5 6-7 10-7s7 2 10 7c-3 5-6 7-10 7s-7-2-10-7zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6', plus: 'M12 5v14M5 12h14', out: 'M10 4H4v16h6M9 12h11M16 8l4 4-4 4' };
+const I = { share: 'M12 15V3M8 7l4-4 4 4M8 10H5v11h14V10h-3', add: 'M4 4h16v16H4zM12 8.500v7M8.500 12h7', dots: 'M5 12h.01M12 12h.01M19 12h.01', lines: 'M4 7h16M4 12h16M4 17h10', chev: 'M5 9l7 7 7-7', dotsv: 'M12 5v.01M12 12v.01M12 19v.01', check: 'M4 12.500 9.500 18 20 6.500', phone: 'M7 2.500h10v19H7zM11 18.500h2', sound: 'M4 9.500h4l5-4v13l-5-4H4zM16.500 9a4 4 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11', orders: 'M4 4h16v16H4zM4 14h5l1.500 2.500h3L15 14h5M8 8h8', products: 'M3.500 16.500 15 3.500l5.500 4L9 20.500zM8 15.500l6.500-7.500', prices: 'M4 5h16M4 10h16M4 15h10M4 20h7', stats: 'M4 20h16M6 20v-7h3v7M10.500 20V5h3v15M15 20V9.500h3V20', stores: 'M4 10v10h16V10M3 10l2-6h14l2 6zM10 20v-6h4v6', posts: 'M5 20C4 11 10 4 20 4c0 10-5 16-13 16M4 21 14 10', pay: 'M12 21v-5M12 3 7 9.500h2.500L5 16h14l-4.500-6.500H17z', campaigns: 'M3 6h18v13H3zM3 7l9 7 9-7', users: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-5 4-7 8-7s8 2 8 7', more: 'M4 7h16M4 12h16M4 17h16', down: 'M12 4v11M7 11l5 5 5-5M4 20h16', eye: 'M2 12c3-5 6-7 10-7s7 2 10 7c-3 5-6 7-10 7s-7-2-10-7zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6', plus: 'M12 5v14M5 12h14', out: 'M10 4H4v16h6M9 12h11M16 8l4 4-4 4' };
 const ico = n => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'i'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', I[n]); s.append(p); return s; };
 // Builds elements; text is always set as text, never as HTML.
 function h(tag, a = {}, ...kids) {
@@ -39,7 +39,8 @@ const enter = u => { me = u; history.replaceState(null, '', '/'); return go(); }
 const pair = () => { const a = inp('password', 'new-password', { minlength: 10, maxlength: 200 }), b = inp('password', 'new-password', { maxlength: 200 }); return { f: [lbl('Lösenord', a, 'Minst 10 tecken'), lbl('Upprepa lösenordet', b)], get: () => { if (a.value !== b.value) throw Error('Lösenorden är inte lika'); return a.value; } }; };
 function login() {
   const u = inp('text', 'username'), p = inp('password', 'current-password');
-  gate('Logga in', null, [lbl('Användarnamn eller e-post', u), lbl('Lösenord', p)], 'Logga in', async () => enter(await api('login', 'POST', { username: u.value, password: p.value })), h('a.btn.t', { href: '#/glomt' }, 'Glömt lösenordet?'));
+  gate('Logga in', null, [lbl('Användarnamn eller e-post', u), lbl('Lösenord', p)], 'Logga in', async () => enter(await api('login', 'POST', { username: u.value, password: p.value })), h('a.btn.t', { href: '#/glomt' }, 'Glömt lösenordet?'), getApp());
+  nudge();
 }
 function forgot() {
   const e = inp('email', 'email');
@@ -62,14 +63,54 @@ async function outer() {
 function showLink(name, r) {
   return new Promise(ok => { const f = h('input', { value: r.url, readonly: true, 'aria-label': 'Länk' }), d = h('dialog', { onclose: () => { d.remove(); ok(); } }, h('form', { method: 'dialog' }, h('h2', {}, r.sent ? 'Mejlet är skickat' : 'Skicka länken till ' + name), h('p', { style: 'margin-bottom:16px' }, `${name} väljer sitt eget lösenord med länken. Den fungerar en gång och gäller i 7 dagar.`), f, h('div.bar', {}, h('button.btn.o', { type: 'button', onclick: act(async () => { f.select(); await navigator.clipboard.writeText(r.url); toast('Kopierad'); }) }, 'Kopiera länken'), h('button.btn', {}, 'Klar')))); document.body.append(d); d.showModal(); });
 }
-const install = act(async () => { if (prompt) { prompt.prompt(); await prompt.userChoice; prompt = null; return; } const ios = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); await ask('Ladda ner appen', ios ? 'Tryck på Dela i Safari och välj Lägg till på hemskärmen.' : /Android/.test(navigator.userAgent) ? 'Öppna webbläsarens meny och välj Installera app.' : 'I Chrome eller Edge: klicka på installationsikonen till höger i adressfältet. I Safari på Mac: välj Arkiv och sedan Lägg till i Dock.', 'Okej'); });
+// ---------- the app on the phone's home screen ----------
+// A phone in the browser gets a guide. In the installed app none of this exists. iPhone never tells a page that the app
+// is installed, so there the person can say so. "auto": the phone told us itself.
+const UA = navigator.userAgent, IPAD = /iPad/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), IOS = IPAD || /iPhone|iPod/.test(UA), ANDROID = /Android/.test(UA);
+const store = (box, k, v) => { try { if (v === undefined) return window[box].getItem(k); if (v) window[box].setItem(k, v); else window[box].removeItem(k); } catch { } return null; };
+const inApp = () => matchMedia('(display-mode:standalone)').matches || navigator.standalone === true, hasApp = () => store('localStorage', 'har-appen');
+const HOME = `Lägg appen på ${ANDROID ? 'startskärmen' : 'hemskärmen'}`; // what the phone itself calls it
+const offer = () => (IOS || ANDROID) && !inApp() && !hasApp();
+function guideSteps() { // [picture, what to do, a little help]
+  const inside = /FBAN|FBAV|Instagram|LinkedInApp|; wv\)/.test(UA) || (IOS && !/Safari\//.test(UA)), done = ['phone', `Klart! Öppna Näfveqvarns från ${IOS ? 'hemskärmen' : 'startskärmen'}`, IOS ? 'Logga in en gång i appen. Sedan kommer den ihåg dig.' : null];
+  if (inside) return [['share', 'Kopiera adressen', 'Appen går inte att lägga till härifrån.'], ['eye', `Öppna ${IOS ? 'Safari' : 'Chrome'} och klistra in adressen`, 'Då visas nästa steg där.']];
+  if (IOS) {
+    // Safari keeps Dela in different places: 26 behind three dots, 27 behind three lines, older ones have it on the bar.
+    const other = /CriOS|FxiOS|EdgiOS|OPT\//.test(UA), v = other || IPAD ? 0 : Number(UA.match(/Version\/(\d+)/)?.[1]), menu = v >= 26;
+    return [
+      v >= 27 ? ['lines', 'Tryck på de tre strecken', 'Längst ner på skärmen, till vänster om adressen.'] : menu && ['dots', 'Tryck på de tre prickarna', 'Längst ner på skärmen, till höger om adressen.'],
+      ['share', 'Tryck på Dela', menu ? 'I menyn som kommer upp.' : other ? 'Fyrkanten med en pil uppåt, vid adressen eller i menyn.' : IPAD ? 'Fyrkanten med en pil uppåt, högst upp till höger.' : 'Fyrkanten med en pil uppåt, längst ner på skärmen.'],
+      menu && ['chev', 'Tryck på pilen nedåt', 'Längst ner till höger. Då syns hela listan.'],
+      ['add', 'Välj Lägg till på hemskärmen', menu ? null : 'Dra listan uppåt om du inte ser det.'],
+      ['check', 'Tryck på Lägg till', 'Knappen högst upp till höger.'], done].filter(Boolean);
+  }
+  const samsung = /SamsungBrowser/.test(UA);
+  return [[samsung ? 'more' : 'dotsv', samsung ? 'Tryck på menyn med tre streck' : 'Tryck på de tre prickarna', samsung ? 'Längst ner till höger.' : 'Vid adressen.'], ['add', samsung ? 'Välj Lägg till sida och sedan Startskärm' : 'Välj Lägg till på startskärmen', samsung ? null : 'Den kan också heta Installera app.'], ['check', 'Tryck på Installera eller Lägg till'], done];
+}
+function guide() {
+  $('.guide')?.close(); store('sessionStorage', 'guide-sedd', 'ja');
+  const steps = guideSteps(), copy = steps.length === 2, d = h('dialog.guide', { 'aria-labelledby': 'gt', onclose: () => d.remove() }), step = ([i, t, more], n) => h('li', {}, h('span.n', {}, String(n + 1)), h('div', {}, h('h2', {}, t), more && h('p', {}, more)), h('span.pic', {}, ico(i)));
+  d.append(h('img', { src: '/icon-192.png', alt: '' }), h('h1', { id: 'gt', tabindex: '-1', autofocus: true }, HOME), h('p.lead', {}, 'Det tar en halv minut. Sedan öppnar du butikens admin med ett tryck.'),
+    prompt ? h('button.btn.big', { onclick: act(async () => { prompt.prompt(); const c = await prompt.userChoice; prompt = null; if (c.outcome === 'accepted') installed(); else guide(); }) }, ico('down'), 'Installera appen') : h('ol', {}, steps.map(step)),
+    copy ? h('button.btn.big', { onclick: act(async () => { await navigator.clipboard.writeText(location.origin); toast('Kopierad'); }) }, 'Kopiera adressen') : '',
+    h('div.foot', {}, h('button.btn.o', { onclick: () => d.close() }, 'Fortsätt i webbläsaren'), h('button.btn.t', { onclick: () => { store('localStorage', 'har-appen', 'ja'); $('.getapp')?.remove(); d.close(); } }, 'Jag har redan appen')));
+  document.body.append(d); d.showModal(); d.scrollTop = 0;
+}
+function installed() { // Android tells us
+  prompt = null; store('localStorage', 'har-appen', 'auto'); document.querySelectorAll('.getapp').forEach(x => x.remove()); const d = $('.guide'); if (!d) return;
+  d.replaceChildren(h('img', { src: '/icon-192.png', alt: '' }), h('h1', { id: 'gt' }, 'Appen är installerad'), h('p.lead', {}, 'Stäng webbläsaren och öppna Näfveqvarns från startskärmen.'), h('div.foot', {}, h('button.btn.o', { onclick: () => d.close() }, 'Stäng')));
+}
+const nudge = () => { if (offer() && !store('sessionStorage', 'guide-sedd')) guide(); }; // opens by itself once per visit
+const getApp = () => offer() && h('button.getapp', { type: 'button', onclick: guide }, h('img', { src: '/icon-192.png', alt: '' }), h('span', {}, h('b.b', {}, HOME), h('small', {}, 'Visa hur, steg för steg')), ico('down'));
+const install = act(async () => { if (IOS || ANDROID) return guide(); if (prompt) { prompt.prompt(); await prompt.userChoice; prompt = null; return; } await ask('Ladda ner appen', 'I Chrome eller Edge: klicka på installationsikonen till höger i adressfältet. I Safari på Mac: välj Arkiv och sedan Lägg till i Dock.', 'Okej'); });
 const preview = act(async () => { const w = window.open('', '_blank'); try { const r = await api('preview', 'POST', {}); if (w) w.location = r.url; else location.href = r.url; } catch (x) { w?.close(); throw x; } });
 const logout = act(async () => { await api('logout', 'POST', {}); me = null; history.replaceState(null, '', '/'); await outer(); });
-const extras = () => [h('button.nav', { onclick: preview }, ico('eye'), 'Se butiken'), !matchMedia('(display-mode:standalone)').matches && h('button.nav', { onclick: install }, ico('down'), 'Ladda ner appen'), typeof ClickSounds !== 'undefined' && h('button.nav.ljud', { 'aria-pressed': String(!Sound.muted()) }, ico('sound'), h('span', {}, Sound.muted() ? 'Ljud av' : 'Ljud på')), h('button.nav', { onclick: logout }, ico('out'), 'Logga ut')];
+const extras = () => [h('button.nav', { onclick: preview }, ico('eye'), 'Se butiken'), !inApp() && hasApp() !== 'auto' && h('button.nav', { onclick: install }, ico('down'), 'Ladda ner appen'), typeof ClickSounds !== 'undefined' && h('button.nav.ljud', { 'aria-pressed': String(!Sound.muted()) }, ico('sound'), h('span', {}, Sound.muted() ? 'Ljud av' : 'Ljud på')), h('button.nav', { onclick: logout }, ico('out'), 'Logga ut')];
 function frame(cur, ...c) {
   dirty = false; const link = ([k, t]) => h('a' + (k === cur ? '.on' : ''), { href: '#/' + k, 'aria-current': k === cur ? 'page' : null }, ico(k), t, k === 'orders' && newCount > 0 && h('span.cnt', {}, String(newCount)));
   const tab = [NAV[0], NAV[1], ['prices', 'Priser'], ['more', 'Mer']];
-  app.replaceChildren(navigator.onLine ? '' : h('div.off', {}, 'Du är offline. Ändringar kan inte sparas.'), h('div.shell', {}, h('nav.side', { 'aria-label': 'Meny' }, h('div.brand.d', {}, h('img', { src: '/img/seal.png', alt: '' }), 'Näfveqvarns admin'), NAV.map(link), h('div.sp'), extras()), h('main.main', {}, c)), h('nav.tabs', { 'aria-label': 'Meny' }, tab.map(x => link(x[0] === 'more' && !['orders', 'products', 'prices'].includes(cur) ? [cur === 'more' ? 'more' : cur, 'Mer'] : x)).map((a, i) => { if (i === 3) { a.href = '#/more'; a.firstChild.replaceWith(ico('more')); } return a; })));
+  app.replaceChildren(navigator.onLine ? '' : h('div.off', {}, 'Du är offline. Ändringar kan inte sparas.'), h('div.shell', {}, h('nav.side', { 'aria-label': 'Meny' }, h('div.brand.d', {}, h('img', { src: '/img/seal.png', alt: '' }), 'Näfveqvarns admin'), NAV.map(link), h('div.sp'), extras()), h('main.main', {}, getApp(), c)), h('nav.tabs', { 'aria-label': 'Meny' }, tab.map(x => link(x[0] === 'more' && !['orders', 'products', 'prices'].includes(cur) ? [cur === 'more' ? 'more' : cur, 'Mer'] : x)).map((a, i) => { if (i === 3) { a.href = '#/more'; a.firstChild.replaceWith(ico('more')); } return a; })));
+  nudge();
 }
 
 // ---------- form fields ----------
@@ -286,6 +327,6 @@ async function go() {
 const run = () => go().catch(e => { if (me) { frame('', h('p.empty', {}, e.message), h('p.empty', {}, h('button.btn', { onclick: run }, 'Försök igen'))); } });
 let undo = false;
 addEventListener('hashchange', async () => { if (undo) { undo = false; return; } if (dirty && location.hash !== last) { const to = location.hash; undo = true; location.hash = last; if (!await ask('Lämna utan att spara?', 'Dina ändringar går förlorade.', 'Lämna')) return; dirty = false; undo = false; location.hash = to; return; } run(); });
-addEventListener('beforeunload', e => { if (dirty) e.preventDefault(); }); addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt = e; }); addEventListener('online', () => $('.off')?.remove()); addEventListener('offline', () => { if (!$('.off')) app.prepend(h('div.off', {}, 'Du är offline. Ändringar kan inte sparas.')); });
+addEventListener('beforeunload', e => { if (dirty) e.preventDefault(); }); addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt = e; if (hasApp() === 'auto') store('localStorage', 'har-appen', ''); if (ANDROID && $('.guide')) guide(); }); addEventListener('appinstalled', installed); addEventListener('online', () => $('.off')?.remove()); addEventListener('offline', () => { if (!$('.off')) app.prepend(h('div.off', {}, 'Du är offline. Ändringar kan inte sparas.')); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
 api('me').then(u => { me = u; run(); }).catch(() => outer());
