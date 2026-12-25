@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from slab import js, market
 from slab.check import Bad
-from slab.store import Op, check, delete, key, put, shape, update
+from slab.store import Op, check, delete, job, key, put, shape, update
 from slab.vault import same, sha
 
 WAITING, CANCELLED, FETCHED = "Väntar på betalning", "Avbruten", "Hämtad"
@@ -193,7 +193,14 @@ def reserve(x, o: dict, p: dict, code: str, rev: int) -> str:
 def question(x, o: dict) -> None:
     o = {**EMPTY, **o, "kind": "question"}
     o["id"] = o.get("id") or x.store.next_id("order")
-    _tx(x, lambda: ([put("ORDER", key(o["id"]), o), put("REF#" + o["ref"], "-", {"id": o["id"]})], None))
+    _tx(x, lambda: ([put("ORDER", key(o["id"]), o), put("REF#" + o["ref"], "-", {"id": o["id"]}),
+                     _mail(x, "question_shop", o)], None))
+    x.kick()
+
+
+def _mail(x, kind: str, o: dict) -> Op:
+    """In the same transaction as its cause, so it is sent once. It may wait 14 days for the shop to get a mailbox."""
+    return job(x.now(), kind, 14, order=o["id"])
 
 
 # ---------- payment (called by stripe.py) ----------
@@ -226,7 +233,12 @@ def _finish(x, o, more, **new) -> dict:
 
 
 def mark_paid(x, o) -> dict:
-    return _finish(x, o, lambda c: [], status="Ny", paid=1)
+    def mails(c):  # never for a test order: anyone can write any address there
+        return [] if c["test"] else [_mail(x, "order", c), _mail(x, "order_shop", c)]
+    o = _finish(x, o, mails, status="Ny", paid=1)
+    if o and o["paid"]:
+        x.kick()
+    return o
 
 
 def release(x, o) -> dict:

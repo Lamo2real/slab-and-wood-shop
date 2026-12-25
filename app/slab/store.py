@@ -47,10 +47,10 @@ def check(pk, sk, cond, **vals) -> Op:
     return Op("check", pk, sk, None, "", cond, vals)
 
 
-def job(now_ms: int, kind: str, **data) -> Op:
+def job(now_ms: int, kind: str, days: int = 2, **data) -> Op:
     """One mail job. Put it in the same tx as its cause. created and next are milliseconds."""
     id = f"{now_ms:013d}#{token_hex(8)}"
-    return put("JOB", id, {**data, "id": id, "kind": kind, "state": "new", "tries": 0, "next": 0, "created": now_ms, "ttl": now_ms // 1000 + 2 * 86400})
+    return put("JOB", id, {**data, "id": id, "kind": kind, "state": "new", "tries": 0, "next": 0, "created": now_ms, "ttl": now_ms // 1000 + days * 86400})
 
 
 def key(id: int) -> str:

@@ -23,10 +23,10 @@ from urllib.parse import parse_qsl
 from botocore.exceptions import ClientError
 
 from dev.boot import boot, fresh
-from slab import js, market, orders, shop, stripe
+from slab import jobs, js, mail, market, orders, shop, stripe
 from slab.check import Bad
 from slab.orders import CANCELLED, WAITING
-from slab.store import Busy, delete, key, put, update
+from slab.store import Busy, delete, job, key, put, update
 from slab.wire import Query
 
 LIVE, LIVE2, TEST = "rk_live_" + "pretend01", "rk_live_" + "pretend02", "rk_test_" + "pretend03"
@@ -280,6 +280,95 @@ class Money(unittest.TestCase):
         self.assertEqual(stripe.abandon(self.ctx(), o)["paid"], 1)  # paid just before pressing "back"
         self.assertEqual((self.product()["stock"], d()["used"], self.buyers(), orders.pending(self.x)), (0, 1, 1, []))
         self.assertFalse(self.logged("paid_without_order"))
+
+    def outbox(self): return sorted(f.read_text("utf-8") for f in Path(self.dir, "outbox").glob("*.txt"))
+
+    def test_mails_about_a_paid_order_go_out_once(self):
+        self.live()
+        _, o = self.buy()
+        s = stripe.pay_page(self.ctx(), o)
+        o = orders.by_ref(self.x, o["ref"])
+        self.assertEqual(stripe.settle(self.ctx(), o)["status"], WAITING)
+        self.assertEqual((self.outbox(), self.x.store.query("JOB")), ([], []))
+        self.fake.pages[s["id"]].update(status="complete", payment_status="paid")
+        self.many(6, lambda: stripe.settle(self.ctx(), o))
+        jobs.run(self.ctx(), {"job": "kick"})
+        shop_mail, mine = sorted(self.outbox(), key=lambda t: "Kund@example.test" in t)     # exactly two
+        self.assertTrue(mine.startswith("Till: Kund@example.test\nÄmne: Din beställning " + o["ref"]))
+        address = next(s["address"] for s in self.x.store.query("STORE") if s["name"] == "Stockholm")
+        for part in (o["ref"], self.p["name"], js.thousands(o["amount"], "\u00a0") + "\u00a0kr", "Stockholm, " + address,
+                     "Vänta tills dess med att åka till butiken.", "14 dagars ångerrätt"):
+            self.assertIn(part, mine)
+        self.assertTrue(shop_mail.startswith("Till: test@localhost\nÄmne: Ny beställning: "))
+        self.assertIn(f"{self.x.cfg.admin_url}/#/orders/{o['id']}", shop_mail)
+        for private in ("Åsa", "Kund@", "070\n"):
+            self.assertNotIn(private, shop_mail)
+
+    def test_no_mail_for_a_test_order_or_a_cancelled_one(self):
+        self.live("test")
+        self.paid()
+        jobs.run(self.ctx(), {"job": "kick"})
+        self.assertEqual((self.outbox(), self.x.store.query("JOB")), ([], []))
+        self.live()
+        with mock.patch.object(self.x, "kick"):
+            o = self.paid()
+        self.x.store.write(update("ORDER", key(o["id"]), "SET #status = :s", s=CANCELLED))
+        jobs.run(self.ctx(), {"job": "kick"})
+        self.assertEqual((self.outbox(), self.x.store.query("JOB")), ([], []))
+
+    def test_order_mails_wait_for_the_mailbox_and_go_first(self):
+        self.live()
+        x = replace(self.ctx(), kick=lambda: None)
+        x.store.write(job(x.now(), "forgot", email="a@example.test"))
+        orders.question(x, {"created": js.iso(x.now()), "ref": "NS-1", "name": "Åsa", "email": "a@example.test", "message": "Hemligt"})
+        order = []
+        with mock.patch.object(jobs, "_send", lambda x, j: order.append(j["kind"])):
+            jobs.run(self.ctx(), {"job": "kick"})
+        self.assertEqual(order, ["question_shop", "forgot"])
+        for j in x.store.query("JOB"):
+            x.store.write(update("JOB", j["id"], "SET #state = :new", new="new"))
+        away = replace(self.ctx(), cfg=replace(self.x.cfg, secure=True))
+        jobs.run(away, {"job": "kick"})
+        left, = x.store.query("JOB")
+        ttl = [i["ttl"] for page in x.store._pages("JOB", None, None) for i in page["Items"]][0]
+        self.assertEqual((left["kind"], int(ttl["N"]) - left["created"] // 1000), ("question_shop", 14 * 86400))
+        jobs.run(self.ctx(), {"job": "kick"})
+        mail, = self.outbox()
+        self.assertTrue(mail.startswith("Till: test@localhost\nÄmne: Ny fråga från en kund\n"))
+        self.assertNotIn("Hemligt", mail)
+
+    def test_order_mails_survive_a_long_mail_failure(self):
+        self.live()
+        with mock.patch.object(self.x, "kick"):
+            o = self.paid()
+        real, tried, now, late = mail.send, [], self.x.now(), []
+
+        def down(x, to, *a, **k):
+            tried.append(to)
+            if len(tried) <= 10:        # five times for each of the two mails
+                raise mail.MailError("Mejlservern svarade 535")
+            real(x, to, *a, **k)
+        with mock.patch.object(mail, "send", down), mock.patch.object(jobs, "log", lambda level, event, **k: late.append((level, event))):
+            for minutes in (0, 1, 2, 6, 14, 30, 61, 62, 63, 200):
+                t = now + minutes * 60_000 + 5000
+                jobs.send_mails(replace(self.ctx(), now=lambda t=t: t), time.monotonic() + 50)
+        self.assertEqual((len(tried), len(self.outbox()), self.x.store.query("JOB")), (12, 2, []))
+        self.assertTrue(any(o["ref"] in t for t in self.outbox()))
+        self.assertEqual([e for e in late if e[0] == "ERROR"], [("ERROR", "mail_late")] * 2)
+
+    def test_an_order_mail_ends_after_14_days_and_never_goes_twice(self):
+        x = replace(self.ctx(), kick=lambda: None)
+        for error, days, left in ((mail.MailError("nej"), 13, 1), (mail.MailError("nej"), 15, 0),
+                                  (mail.MailError("Mejlservern svarar inte", True), 0, 0)):
+            x.store.write(job(x.now() - days * 86_400_000, "order_shop", 14, order=1))
+            j, = x.store.query("JOB")
+            with mock.patch.object(market, "send_job", side_effect=error):
+                jobs._send(x, {**j, "tries": 400 if days else 0})
+            rows = x.store.query("JOB")
+            self.assertEqual(len(rows), left, (error, days))
+            for r in rows:
+                self.assertEqual(r["next"] // 60_000 - x.now() // 60_000, 60)
+                x.store.write(delete("JOB", r["id"]))
 
     def test_release_gives_back_once(self):
         self.live()

@@ -26,7 +26,8 @@ def terms(d: dict) -> str:
     uses = d.get("max_uses")
     lines = [
         f"Gäller till och med {sv_date(d['ends'])}" if d.get("ends") else "",
-        "Kan användas en gång" if d.get("subscriber_id") else f"Gäller de {uses} första köpen" if uses else "",
+        "Kan användas en gång" if d.get("subscriber_id") else "Kan bara användas en gång, först till kvarn" if uses == 1
+        else f"Gäller de {uses} första köpen" if uses else "",
         "Gäller ditt första köp" if d.get("first_order") else "",
     ]
     return " ".join(s + "." for s in lines if s)
@@ -67,7 +68,9 @@ def _product(p: dict, src) -> str:
         )
     return (
         f'{_TABLE}border-top:1px solid #DDD2C0"><tr><td width="104" style="padding:14px 0"><a href="{esc(p["url"])}">'
-        f'<img src="{src(p["image"])}" width="92" height="92" alt="" style="display:block;border:0;border-radius:8px;object-fit:cover"></a></td>'
+        # Outlook for Windows cannot crop: with a height it would squash the picture.
+        f'<!--[if mso]><img src="{src(p["image"])}" width="92" alt="" style="display:block;border:0"><![endif]--><!--[if !mso]><!-->'
+        f'<img src="{src(p["image"])}" width="92" height="92" alt="" style="display:block;border:0;border-radius:8px;object-fit:cover"><!--<![endif]--></a></td>'
         f'<td style="padding:14px 0 14px 8px"><a href="{esc(p["url"])}" style="color:#2B211A;text-decoration:none;font-family:{_D};font-size:19px">'
         f'{esc(p["name"])}</a><div style="font-size:14px;color:#665C4C">{esc(p["size"])}</div><div style="font-weight:600">{price}</div></td></tr></table>'
     )
@@ -101,7 +104,7 @@ def render(m: dict, base: str) -> tuple[str, str]:
     html = "\n".join([
         '<!DOCTYPE html><html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         f'<meta name="color-scheme" content="light"><title>{esc(m.get("subject"))}</title>'
-        f"<style>@font-face{{font-family:'Slab Facett';src:url({base}/font/SlabFacett.woff2) format('woff2')}}{_STYLE}</style></head>",
+        f"<style>@font-face{{font-family:'Slab Facett';src:url({base}/font/SlabFacett.woff2) format('woff2');mso-font-alt:'Arial'}}{_STYLE}</style></head>",
         '<body style="margin:0;padding:0;background:#EFE7D8">'
         f'<div style="display:none;max-height:0;overflow:hidden">{esc(peek)}</div>',
         f'{_TABLE}background:#EFE7D8"><tr><td align="center" style="padding:24px 10px"><table role="presentation" width="600" cellpadding="0" '

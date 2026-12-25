@@ -31,6 +31,12 @@ def ready(x) -> bool:
     return _mailbox(x) is not None
 
 
+def own(x) -> str:
+    """The shop's own address: the one its mails come from."""
+    s = _mailbox(x)
+    return s.sender or s.user if s else "test@localhost"
+
+
 def _message(x, sender, to, subject, text, html, headers) -> str:
     def part(kind, s):
         return [f"Content-Type: text/{kind}; charset=utf-8", "Content-Transfer-Encoding: base64", "",

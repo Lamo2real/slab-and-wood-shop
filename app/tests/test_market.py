@@ -116,6 +116,7 @@ class Codes(Case):
         i = self.code()
         q = market.quote(self.x, p, " host15 ")
         self.assertEqual((q["total"], q["off"], q["code"], q["d"]["id"], q["d"]["dpk"]), (851, 150, "HOST15", i, "DISCOUNT"))
+        self.assertEqual(market.quote(self.x, p, " höst15 "), q)        # as people write it
         self.assertEqual(market.quote(self.x, p, None), {"total": 1001, "off": 0, "code": ""})
         err = lambda code="HOST15", p=p, **k: market.quote(self.x, p, code, **k).get("err")  # noqa: E731
         change = lambda **k: self.x.store.write(update("DISCOUNT", key(i), "SET " + ", ".join(f"#{n} = :{n}" for n in k), **k))  # noqa: E731
@@ -231,6 +232,21 @@ class SignUp(Case):
         self.assertEqual(self.to("Bekräfta din anmälan"), ["anna@example.test"])
         self.assertEqual(market.confirm(self.x, self.link("ja")), {"d": None})
         self.assertEqual(self.x.store.query("JOB"), [])
+
+    def test_an_old_code_is_not_shown_as_a_new_one(self):
+        market.subscribe(self.x, "anna@example.test")
+        t = self.link("ja")
+        d = market.confirm(self.x, t)["d"]
+        change = lambda **k: self.x.store.write(update("PCODE", key(d["id"]), "SET #used = :used", **k))  # noqa: E731
+        change(used=1)
+        market.leave(self.x, self.link("sluta"))
+        self.assertIsNone(market.confirm(self.x, t)["d"])
+        self.assertEqual(self.api("subscribers")[0]["status"], "active")
+        change(used=0)
+        self.assertEqual(market.confirm(self.x, t)["d"]["code"], d["code"])
+        self.t += 40 * DAY
+        self.assertIsNone(market.confirm(self.x, t)["d"])
+        self.assertEqual(len(self.x.store.query("PCODE")), 1)
 
     def test_two_clicks_at_once_make_one_code(self):
         market.subscribe(self.x, "anna@example.test")
@@ -429,6 +445,36 @@ class Waits(Case):
         self.pump()
         self.assertEqual(self.to("finns igen"), ["eva@example.test"])
 
+    def test_nothing_goes_out_while_the_shop_is_closed(self):
+        p = self.product(stock=0, soon=1)
+        market.wait_for(self.x, p["id"], "eva@example.test")
+        self.product(stock=1)
+        self.join("a")
+        i = self.campaign()
+        close = lambda n: self.x.store.write(update("SETTING", "stripe", "SET #closed = :n", n=n))  # noqa: E731
+        close(1)
+        self.pump()
+        self.assertEqual((self.box, len(self.x.store.query("WAIT")), self.state(i)[0]), ([], 1, market.SENDING))
+        close(0)
+        self.pump()
+        self.assertEqual((sorted(self.to()), self.x.store.query("WAIT")), (["a@example.test", "eva@example.test"], []))
+
+    def test_closing_the_shop_stops_a_run_that_is_going(self):
+        p = self.product(stock=0, soon=1)
+        for n in ("eva", "ida"):
+            market.wait_for(self.x, p["id"], n + "@example.test")
+        self.product(stock=1)
+        self.join("a", "b")
+        i = self.campaign()
+        shop = lambda n: self.x.store.write(update("SETTING", "stripe", "SET #closed = :n", n=n))  # noqa: E731
+        self.answer = {n + "@example.test": lambda: shop(1) for n in ("eva", "ida", "a", "b")}
+        for sent, waits, state in ((1, 1, "Skickas"), (2, 0, "Skickas"), (3, 0, "Skickas"), (4, 0, "Skickad")):    # one mail, then closed
+            shop(0)
+            self.pump()
+            self.pump()
+            self.assertEqual((len(self.box), len(self.x.store.query("WAIT")), self.state(i)[0]), (sent, waits, state))
+        self.assertEqual(sorted(self.to()), [n + "@example.test" for n in ("a", "b", "eva", "ida")])
+
     def test_a_deleted_product(self):
         a = self.product(stock=0, soon=1)
         market.wait_for(self.x, a["id"], "eva@example.test")
@@ -491,6 +537,11 @@ class Campaigns(Case):
         self.join("bo")
         self.pump()
         self.assertEqual((self.to(), self.state(i)), (["anna@example.test"], ("Skickad", 1, 0)))
+
+    def test_the_unsubscribe_link_of_a_test_mail(self):
+        i = self.campaign(send=False)
+        c = self.x.store.get("CAMPAIGN", key(i))
+        self.assertIn("/avsluta?test\n", market.letter(self.x, c, None)[1] + "\n")
 
     def test_leaving_while_the_queue_runs(self):
         self.join("anna", "bo")

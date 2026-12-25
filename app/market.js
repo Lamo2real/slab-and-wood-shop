@@ -2,8 +2,8 @@
 import { randomBytes } from 'node:crypto';
 import { all, get, run, tx, insert } from './db.js';
 import { Bad, str, int, pics, mailOk } from './check.js';
-import { LOCAL, SHOP_URL, put, sign, checkSign } from './stripe.js';
-import { mailReady, sendMail } from './mail.js';
+import { ADMIN_URL, LOCAL, SHOP_URL, put, sign, checkSign, siteOpen } from './stripe.js';
+import { mailReady, own, sendMail } from './mail.js';
 import { render, worth, svDate } from './email.js';
 import { today, day, cost, fresh, offer } from './sale.js';
 
@@ -14,9 +14,11 @@ export const welcome = () => S('welcome_on') === '1' ? { kind: S('welcome_kind')
 export const off = d => d.kind === 'percent' ? `${d.value} %` : `${d.value} kr`;
 
 // ---------- discounts ----------
+
 // own: the customer's own unfinished order. A new one replaces it, so it does not count.
+const plain = c => c.replace(/[ÅÄ]/g, 'A').replace(/Ö/g, 'O'); // HÖST15 and HOST15 are the same code
 export function quote(p, code, email, own) {
-  code = String(code || '').trim().toUpperCase().slice(0, 30); const { price } = cost(p), none = { total: price, off: 0, code }; if (!code) return none;
+  code = plain(String(code || '').trim().toUpperCase()).slice(0, 30); const { price } = cost(p), none = { total: price, off: 0, code }; if (!code) return none;
   const d = get('SELECT * FROM discounts WHERE code=?', code), bad = err => ({ ...none, err }), t = today();
   if (!d || !d.active) return bad('Koden finns inte. Kontrollera att den är rätt skriven.');
   if (d.starts > t) return bad(`Koden börjar gälla ${svDate(d.starts)}.`);
@@ -26,9 +28,9 @@ export function quote(p, code, email, own) {
   const o = d.kind === 'percent' ? Math.floor(price * d.value / 100) : d.value;
   return price - o < 3 ? bad(`Koden gäller köp över ${kr(d.value + 3)}.`) : { total: price - o, off: o, code, d };
 }
-const usable = d => d && d.active && d.starts <= today() && (!d.ends || d.ends >= today()) && (d.max_uses == null || d.used < d.max_uses);
+export const usable = d => d && d.active && d.starts <= today() && (!d.ends || d.ends >= today()) && (d.max_uses == null || d.used < d.max_uses);
 function discount(b, id = 0) {
-  const code = str(b.code, 'Koden', 24, 1).toUpperCase().replace(/[ÅÄ]/g, 'A').replace(/Ö/g, 'O'); if (!/^[A-Z0-9-]{3,24}$/.test(code)) throw new Bad('Koden får bara ha bokstäver, siffror och bindestreck, minst 3 tecken');
+  const code = plain(str(b.code, 'Koden', 24, 1).toUpperCase()); if (!/^[A-Z0-9-]{3,24}$/.test(code)) throw new Bad('Koden får bara ha bokstäver, siffror och bindestreck, minst 3 tecken');
   if (get('SELECT 1 FROM discounts WHERE code=? AND id<>?', code, id)) throw new Bad('Den koden finns redan');
   const kind = b.kind === 'amount' ? 'amount' : 'percent', value = int(b.value, 'Rabatten', kind === 'percent' ? 90 : 1e5); if (value < 1) throw new Bad('Välj hur stor rabatten är');
   const starts = b.starts ? day(b.starts, 'Startdatum') : today(), ends = b.ends ? day(b.ends, 'Slutdatum') : null; if (ends && ends < starts) throw new Bad('Slutdatum måste vara efter startdatum');
@@ -44,11 +46,19 @@ const LINKS = { bordsplankor: ['/bordsplankor', 'Se plankorna'], mobler: ['/mobl
 const showcase = d => all("SELECT * FROM products WHERE published=1 AND buy_online=1 AND price>0 AND stock>0 ORDER BY sort,id LIMIT 3").map(p => ({ p, c: offer(p) })).map(({ p, c }) => ({ name: p.name, size: p.size, price: kr(c.price), was: c.was && kr(c.was), image: JSON.parse(p.images)[0] || '/img/hero.jpg', url: go('/produkt/' + p.slug, d) }));
 export function letter(c, sub, base = SHOP_URL) {
   const d = c.discount_id ? get('SELECT * FROM discounts WHERE id=?', c.discount_id) : null, [p, t] = LINKS[c.link] || LINKS.bordsplankor;
-  return render({ subject: c.subject, heading: c.heading, body: c.body, image: c.image, discount: d, button: { t: c.button || (d ? 'Använd rabatten' : t), url: go(p, d) }, products: c.products ? showcase(d) : [], address: address(), why: 'Du får det här för att du har anmält dig till vårt nyhetsbrev.', unsub: sub ? unsub(sub) : SHOP_URL + '/avsluta' }, base);
+  return render({ subject: c.subject, heading: c.heading, body: c.body, image: c.image, discount: d, button: { t: c.button || (d ? 'Använd rabatten' : t), url: go(p, d) }, products: c.products ? showcase(d) : [], address: address(), why: 'Du får det här för att du har anmält dig till vårt nyhetsbrev.', unsub: sub ? unsub(sub) : SHOP_URL + '/avsluta?test' }, base);
 }
 const oneClick = s => ({ 'List-Unsubscribe': `<${unsub(s)}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' });
 const mail = (to, subject, m, headers) => { const r = render({ subject, address: address(), image: '/img/hero.jpg', ...m }, SHOP_URL); return sendMail(to, subject, r.text, { html: r.html, headers }); };
 const log = e => console.error('Mejl:', e.message);
+// A paid order to the customer and the shop, a question to the shop. The shop's mail has no personal data.
+const toShop = (o, subject, heading, body, t) => mail(own, subject, { heading, body, image: '', button: { t, url: `${ADMIN_URL}/#/orders/${o.id}` }, why: 'Mejlet går bara till butikens egen e-post.' }).catch(log);
+export const questionMail = o => toShop(o, 'Ny fråga från en kund', 'Ny fråga från en kund', o.product_name ? `Frågan gäller ${o.product_name}.` : 'Frågan kommer från kontaktsidan.', 'Öppna frågan');
+export function orderMails(o) {
+  const at = get('SELECT address FROM stores WHERE name=?', o.store)?.address, facts = `Ordernummer: ${o.ref}\nProdukt: ${o.product_name}\nBetalt: ${kr(o.amount)}\nHämtas i: ${o.store}${at ? ', ' + at : ''}`;
+  mail(o.email, `Din beställning ${o.ref}`, { heading: 'Tack för din beställning', body: `Vi har fått din betalning.\n\n${facts}\n\nVi hör av oss när allt är klart att hämta. Vänta tills dess med att åka till butiken.\n\nDu har 14 dagars ångerrätt. Vill du ångra köpet eller fråga något? Ring 070-781 80 46.`, why: 'Du får det här för att du har handlat i vår webbutik.' }).catch(log);
+  toShop(o, `Ny beställning: ${o.product_name}`, 'Ny betald beställning', facts, 'Öppna beställningen');
+}
 
 // ---------- sign-up ----------
 const seen = new Map();
@@ -75,7 +85,7 @@ export function confirm(t) {
     run('UPDATE subscribers SET discount_id=? WHERE id=?', id, s.id); made = true; return get('SELECT * FROM discounts WHERE id=?', id);
   });
   if (made) mail(s.email, `Din rabattkod: ${d.code}`, { heading: 'Välkommen hem till oss', body: 'Tack för att du vill höra av oss. Här är din rabatt på första köpet.', discount: d, button: { t: 'Välj din planka', url: go('/bordsplankor', d) }, why: 'Du får det här för att du har anmält dig till vårt nyhetsbrev.', unsub: unsub(s) }, oneClick(s)).catch(log);
-  return { d };
+  return { d: usable(d) ? d : null }; // an old code may be used or have ended
 }
 export const leaving = t => bySign('sluta', t);
 export const leave = t => { const s = leaving(t); if (s) run("UPDATE subscribers SET status='left' WHERE id=?", s.id); return !!s; };
@@ -89,7 +99,7 @@ export function waitFor(productId, v) { // one single message about one product;
 const GAP = Number(process.env.MAIL_GAP || 1000), pause = ms => new Promise(r => setTimeout(r, ms)); let busy = false, misses = 0;
 const left = () => { run('DELETE FROM maillog WHERE at<?', Date.now() - DAY); return Number(S('mail_daily')) - get('SELECT COUNT(*) n FROM maillog').n; };
 async function one() {
-  if ((!mailReady() && !LOCAL) || left() <= 0) return false;
+  if ((!mailReady() && !LOCAL) || !siteOpen() || left() <= 0) return false; // while the shop is closed every link would lead to a closed page
   const w = get('SELECT w.*,p.name,p.slug,p.images FROM waits w JOIN products p ON p.id=w.product_id WHERE p.published=1 AND p.stock>0 AND w.next<? AND w.tries<5 ORDER BY w.id LIMIT 1', Date.now());
   if (w) {
     run('UPDATE waits SET tries=tries+1,next=? WHERE id=?', Date.now() + 36e5, w.id);

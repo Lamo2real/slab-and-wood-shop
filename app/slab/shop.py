@@ -7,7 +7,7 @@ from pathlib import Path
 from slab import js, market, orders, sale, stripe, vault
 from slab.conf import log
 from slab.letters import esc, terms, worth
-from slab.store import Busy
+from slab.store import Busy, key
 from slab.wire import Page, Query
 
 V = {f.stem: f.read_text("utf-8") for f in (Path(__file__).resolve().parent.parent / "views").glob("*.html")}
@@ -274,7 +274,8 @@ BACK = {"bordsplankor": "Bordsplankor", "mobler": "Möbler", "bordsskivor": "Bor
 
 def product_box(x, p, waiting, mine=None) -> str:
     if later(p) and not (mine and can_buy(p)):
-        form = ('<p class="msg" role="status" style="margin-top:18px">Tack! Vi mejlar dig när den finns igen.</p>' if waiting else
+        form = ('<p style="margin-top:14px"><a class="u nb" href="tel:0707818046">Ring 070-781 80 46</a> om du undrar när den finns igen.</p>' if no_mail(x) else
+                '<p class="msg" role="status" style="margin-top:18px">Tack! Vi mejlar dig när den finns igen.</p>' if waiting else
                 '<p style="margin:14px 0 18px">Skriv din e-post, så får du ett mejl när den går att köpa.</p><form method="post" action="/bevaka">'
                 f'<input type="hidden" name="produkt" value="{p["id"]}"><input class="hp" name="webb" tabindex="-1" autocomplete="off" aria-hidden="true"><label class="fld"><span>E-post</span>'
                 '<input type="email" name="epost" required maxlength="200" autocomplete="email"></label><button class="btn xl" style="margin-top:14px">Meddela mig</button></form>'
@@ -422,11 +423,14 @@ def confirm_page(x, t) -> Page:
     s = market.pending(x, t)
     if not s:
         return simple(x, "Bekräfta", "Länken fungerar inte", '<p class="lead">Anmäl dig igen, så skickar vi en ny.</p><a class="btn" style="margin-top:28px" href="/nyhetsbrev">Anmäl mig</a>', 404)
+    shows = market.usable(x, x.store.get("PCODE", key(s["discount_id"]))) if s.get("discount_id") else market.welcome(x)
     return simple(x, "Bekräfta", "Ett klick kvar", f'<p class="lead">Bekräfta att du vill få nyheter och erbjudanden till {esc(s["email"])}.</p><form method="post" action="/bekrafta" style="margin-top:28px">'
-                  f'<input type="hidden" name="t" value="{esc(t)}"><button class="btn xl">{"Visa min kod" if market.welcome(x) or s.get("discount_id") else "Bekräfta"}</button></form>')
+                  f'<input type="hidden" name="t" value="{esc(t)}"><button class="btn xl">{"Visa min kod" if shows else "Bekräfta"}</button></form>')
 
 
 def leave_page(x, q) -> Page:
+    if q.has("test"):
+        return simple(x, "Avsluta", "Det här är ett testmejl", '<p class="lead">I kundernas mejl avslutar länken prenumerationen.</p>')
     if q.has("klart"):
         return simple(x, "Avslutat", "Du är avanmäld", '<p class="lead">Du får inga fler utskick från oss.</p>')
     s = market.leaving(x, q.get("t"))

@@ -7,11 +7,12 @@ import { DATA } from './db.js';
 
 const { SMTP_HOST: HOST, SMTP_USER: USER, SMTP_PASS: PASS } = process.env, PORT = Number(process.env.SMTP_PORT || 465), FROM = process.env.MAIL_FROM || USER;
 export const mailReady = () => !!(HOST && USER && PASS);
+export const own = FROM || 'test@localhost'; // the shop's own address: the one its mails come from
 const b64 = s => Buffer.from(s, 'utf8').toString('base64');
 
 export async function sendMail(to, subject, text, { html, headers = {} } = {}) {
   if (/[\r\n<>]/.test(to)) throw new Error('Ogiltig mottagare');
-  const msg = [`From: =?UTF-8?B?${b64('Näfveqvarns Slab & Wood Shop')}?= <${FROM || 'test@localhost'}>`, `To: <${to}>`, `Subject: =?UTF-8?B?${b64(subject)}?=`, `Date: ${new Date().toUTCString().replace('GMT', '+0000')}`, `Message-ID: <${randomBytes(16).toString('hex')}@${(FROM || 'x@localhost').split('@')[1]}>`, ...Object.entries(headers).map(([k, v]) => `${k}: ${v}`), 'MIME-Version: 1.0'];
+  const msg = [`From: =?UTF-8?B?${b64('Näfveqvarns Slab & Wood Shop')}?= <${own}>`, `To: <${to}>`, `Subject: =?UTF-8?B?${b64(subject)}?=`, `Date: ${new Date().toUTCString().replace('GMT', '+0000')}`, `Message-ID: <${randomBytes(16).toString('hex')}@${(FROM || 'x@localhost').split('@')[1]}>`, ...Object.entries(headers).map(([k, v]) => `${k}: ${v}`), 'MIME-Version: 1.0'];
   const part = (type, s) => [`Content-Type: text/${type}; charset=utf-8`, 'Content-Transfer-Encoding: base64', '', b64(s).replace(/.{76}/g, '$&\r\n')], cut = 'del-' + randomBytes(12).toString('hex');
   const content = html ? [`Content-Type: multipart/alternative; boundary="${cut}"`, '', '--' + cut, ...part('plain', text), '--' + cut, ...part('html', html), `--${cut}--`] : part('plain', text);
   if (!mailReady()) { const d = join(DATA, 'outbox'); mkdirSync(d, { recursive: true }); const f = join(d, `${Date.now()}-${randomBytes(3).toString('hex')}`); if (html) writeFileSync(f + '.html', html, { mode: 0o600 }); writeFileSync(f + '.txt', `Till: ${to}\nÄmne: ${subject}\n\n${text}\n`, { mode: 0o600 }); return; }

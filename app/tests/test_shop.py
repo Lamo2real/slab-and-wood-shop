@@ -232,6 +232,27 @@ class Forms(Case):
         self.assertIn('action="/avsluta?t=ok%26"', self.get("/avsluta", "t=ok%26").html)
         self.assertEqual((self.post("/avsluta", t="ok&").to, self.post("/avsluta", t="x").code), ("/avsluta?klart", 404))
 
+    def test_confirm_button_promises_only_a_code_that_works(self):
+        s = {"email": "a@b.se", "discount_id": 5}
+        shop.market.pending, self.x.store.get = lambda x, t: s, lambda pk, sk: (pk, sk)
+        for works in (True, False):
+            shop.market.usable = lambda x, d: works and d == ("PCODE", "000000000005")
+            self.assertEqual("Visa min kod" in self.get("/bekrafta", "t=1").html, works)
+        s["discount_id"] = None
+        self.assertIn("Visa min kod", self.get("/bekrafta", "t=1").html)
+
+    def test_the_link_in_a_test_mail(self):
+        r = self.get("/avsluta", "test")
+        self.assertEqual((r.code, "Det här är ett testmejl" in r.html), (200, True))
+
+    def test_back_in_stock_without_a_mailbox(self):
+        self.x.t["PRODUCT"], self.x.cfg.local = [product(stock=0, soon=1)], False
+        for ready in (0, 1):
+            self.x.t["SETTING"] = [s for s in self.x.rows("SETTING") if s["name"] != "mail"] + [{"name": "mail", "ready": ready}]
+            for q in ("", "bevakar"):
+                html = self.get("/produkt/p1", q).html
+                self.assertEqual(("om du undrar när den finns igen" in html, "mejl" in html.split('id="bevaka"')[1].split("</div>")[0]), (not ready, bool(ready)))
+
     def test_back_in_stock(self):
         self.assertEqual(self.post("/bevaka", produkt="1", epost="a@b.se").to, "/produkt/p1?bevakar#bevaka")
         self.assertEqual(self.post("/bevaka", produkt="1", epost="x").to, "/produkt/p1#bevaka")

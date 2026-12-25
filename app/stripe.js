@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DATA, get, all, run, tx, sha } from './db.js';
 import { Bad } from './check.js';
+import { orderMails } from './market.js';
 
 export const PORT = Number(process.env.PORT || 4180), SECURE = process.env.HTTPS === '1';
 export const SHOP = (process.env.SHOP_HOST || `localhost:${PORT}`).toLowerCase(), ADMIN = (process.env.ADMIN_HOST || `admin.localhost:${PORT}`).toLowerCase();
@@ -105,7 +106,7 @@ export async function settle(o, failed) {
   } else if (s.status === 'expired' || failed) release(o);
   return get('SELECT * FROM orders WHERE id=?', o.id);
 }
-const markPaid = o => run("UPDATE orders SET status='Ny',paid=1 WHERE id=? AND status=?", o.id, WAIT);
+const markPaid = o => { if (run("UPDATE orders SET status='Ny',paid=1 WHERE id=? AND status=?", o.id, WAIT).changes && !o.test) orderMails(o); }; // once, and never for a test order: anyone can write any address there
 export async function abandon(o) {
   if (o?.status === WAIT && !o.session) o = await settle(o); // Stripe may have made the page although its answer was lost
   if (o?.status !== WAIT) return o;
