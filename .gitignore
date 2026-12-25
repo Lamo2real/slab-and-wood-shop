@@ -3,6 +3,12 @@ app/data/
 app/data-demo/
 .env*
 *.key
+*.pem
+*.p12
+*.pfx
+*.tfstate*
+*.tfvars
+.terraform/
 *.db*
 node_modules/
 __pycache__/

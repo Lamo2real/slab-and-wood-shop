@@ -46,7 +46,7 @@ if (!get('SELECT 1 FROM settings')) tx(() => {
 const column = (t, c, def) => { if (!db.prepare(`PRAGMA table_info(${t})`).all().some(x => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`); };
 column('products', 'soon', 'INTEGER NOT NULL DEFAULT 0');
 column('products', 'soon_text', "TEXT NOT NULL DEFAULT 'Kommer snart igen'");
-column('orders', 'discount_id', 'INTEGER'); column('orders', 'discount_code', "TEXT NOT NULL DEFAULT ''"); column('orders', 'discount', 'INTEGER NOT NULL DEFAULT 0');
+column('orders', 'discount_id', 'INTEGER'); column('orders', 'discount_code', "TEXT NOT NULL DEFAULT ''"); column('orders', 'discount', 'INTEGER NOT NULL DEFAULT 0'); column('orders', 'rea', 'INTEGER NOT NULL DEFAULT 0');
 db.exec(`CREATE TABLE IF NOT EXISTS woods(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL);
 CREATE TABLE IF NOT EXISTS templates(id INTEGER PRIMARY KEY, name TEXT NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS subscribers(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE NOT NULL, status TEXT NOT NULL, created TEXT NOT NULL, confirmed TEXT, discount_id INTEGER);
