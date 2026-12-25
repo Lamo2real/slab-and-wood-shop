@@ -50,7 +50,6 @@ class PretendStripe(BaseHTTPRequestHandler):
 def fill(x) -> None:
     sale.track(x)                # notes the ordinary prices first
     stripe.connect(x, "rk_test_" + "demobutik")
-    x.store.write(update("SETTING", "stripe", "SET #open = :one", one=1))
     ids = {p["slug"]: p["id"] for p in x.store.query("PRODUCT")}
     x.store.write(update("PRODUCT", key(ids["trissa-i-alm"]), "SET #stock = :zero, #soon = :one", zero=0, one=1))
     x.forget()
@@ -65,7 +64,7 @@ def main() -> None:
     shutil.rmtree(DATA, ignore_errors=True)
     bank = ThreadingHTTPServer(("127.0.0.1", 0), PretendStripe)
     threading.Thread(target=bank.serve_forever, daemon=True).start()
-    real = ("HTTPS", "SHOP_HOST", "ADMIN_HOST", "SHOP_ALIASES", "ADMIN_ALIASES", "SITE", "APPROVED", "SECRET_KEY", "SMTP_HOST", "SMTP_USER", "SMTP_PASS")
+    real = ("HTTPS", "SHOP_HOST", "ADMIN_HOST", "SHOP_ALIASES", "ADMIN_ALIASES", "SITE", "SECRET_KEY", "SMTP_HOST", "SMTP_USER", "SMTP_PASS")
     env = {k: v for k, v in os.environ.items() if k not in real}
     serve({**env, "DATA_DIR": str(DATA), "PORT": env.get("DEMO_PORT") or "4181", "STRIPE_API": f"http://127.0.0.1:{bank.server_port}"}, fill)
 

@@ -35,7 +35,7 @@ def _ops(seed: dict) -> list[store.Op]:
     ops += [store.put("SETTING", s["name"], s) for s in (
         {"name": "texts"} | text | {k: v for k, v in seed["settings"].items() if k in text},
         {"name": "welcome", "on": 1, "kind": "percent", "value": 10, "daily": 400},
-        {"name": "stripe", "key": "", "mode": "", "last4": "", "hook_id": "", "hook_secret": "", "open": 0, "steps": "[]", "rev": 0, "lock_until": 0, "lock_id": ""},
+        {"name": "stripe", "key": "", "mode": "", "last4": "", "hook_id": "", "hook_secret": "", "closed": 0, "steps": "[]", "rev": 0, "lock_until": 0, "lock_id": ""},
     )]
     return ops + [store.put("SETUP", "-", {"done": 0, "code_sha": ""})]
 

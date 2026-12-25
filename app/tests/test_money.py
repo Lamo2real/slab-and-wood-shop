@@ -452,8 +452,8 @@ class Money(unittest.TestCase):
         stripe.set_open(self.x, True)
         stripe.disconnect(self.x)
         s = self.setting()
-        self.assertEqual((s["key"], s["hook_secret"], s["open"], s["rev"], self.fake.hooks), ("", "", 0, 3, {}))
-        self.assertFalse(stripe.connected(self.x) or stripe.live(self.x) or stripe.site_open(self.x))
+        self.assertEqual((s["key"], s["hook_secret"], s["closed"], s["rev"], self.fake.hooks), ("", "", 1, 3, {}))
+        self.assertFalse(stripe.connected(self.x) or stripe.live(self.x) or stripe.site_open(self.x))  # disconnecting closes the shop
 
     def test_nobody_connects_while_a_customer_pays(self):
         self.live()
@@ -618,26 +618,22 @@ class Money(unittest.TestCase):
         self.assertEqual(x.vault.open(self.setting()["key"]), LIVE2)
 
     def test_opening(self):
+        secure = replace(self.x, cfg=replace(self.x.cfg, secure=True))
+        self.assertTrue(stripe.site_open(self.x) and stripe.site_open(secure))  # before Stripe and before any account
         self.live()
-        with self.assertRaisesRegex(Bad, "lager"):
-            for p in self.x.store.query("PRODUCT"):
-                self.x.store.write(update("PRODUCT", key(p["id"]), "SET #stock = :z", z=0))
-            stripe.set_open(self.x, True)
+        for p in self.x.store.query("PRODUCT"):
+            self.x.store.write(update("PRODUCT", key(p["id"]), "SET #stock = :z", z=0))
         self.stock(1)
-        x = replace(self.ctx(), cfg=replace(self.x.cfg, approved=False))
-        with self.assertRaisesRegex(Bad, "inte godkänd"):
-            stripe.set_open(x, True)
-        stripe.set_open(self.x, True)
-        self.assertTrue(stripe.site_open(self.x))
-        self.assertFalse(stripe.site_open(replace(x, memo={})))
         stripe.set_steps(self.x, [3, True, 1.0, "2", 9])
         self.assertEqual(stripe.status(self.x), {"connected": True, "mode": "live", "last4": LIVE[-4:], "open": True, "needLive": False,
                                                  "steps": [1, 3], "shop": "http://localhost:4180", "sellable": 1})
         stripe.set_open(self.x, False)
         self.assertFalse(stripe.site_open(self.x))
+        stripe.set_open(self.x, True)
         stripe.disconnect(self.x)
-        with self.assertRaisesRegex(Bad, "Anslut Stripe"):
-            stripe.set_open(self.x, True)
+        self.assertFalse(stripe.site_open(self.x))
+        stripe.set_open(self.x, True)  # may be opened again without Stripe
+        self.assertTrue(stripe.site_open(self.x))
 
     # ---------- admin ----------
     def test_cancel_and_undo(self):

@@ -93,7 +93,7 @@ async function route(req, path, b, secure) {
     if (m === 'DELETE') await disconnect();
     if (m === 'PUT') {
       if (Array.isArray(b.steps)) put('setup_steps', JSON.stringify([1, 2, 3].filter(x => b.steps.includes(x))));
-      if ('open' in b) { const s = status(); if (b.open && (!s.connected || (s.needLive && s.mode !== 'live'))) throw new Bad('Anslut Stripe först'); if (b.open && !s.sellable) throw new Bad('Lägg till minst en produkt med pris som finns i lager'); put('site_open', b.open ? '1' : '0'); }
+      if ('open' in b) put('site_open', b.open ? '1' : '0');
     }
     return { body: status() };
   }

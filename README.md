@@ -60,11 +60,12 @@ The pipeline uses the GitHub environment `production`:
 3. Add the mailbox as the SecureString `/slabwood/prod/smtp`: `{"host":"","port":465,"user":"","pass":"","from":""}`. Until then no mail is sent.
 4. Connect Stripe in the admin app.
 
-### Opening the shop, and the shop's own address
+### Search engines, and the shop's own address
+
+The shop is open from the first deploy. Until Stripe is connected the checkout is in test mode: it says so, and no money is taken. The shop can be closed and opened under Betalning in the admin app, and disconnecting Stripe closes it.
 
 Change the `default` in `infra/variables.tf` through a pull request:
 
-- `launch_approved`: the shop can be opened in the admin app. Until then it is always closed.
 - `search_visible`: search engines may show the shop.
 - `domain`: then add the records from the Terraform output `certificate_records` by hand where the DNS is. When the certificate is issued, set `domain_live`, and point the domain, `www` and `admin` to CloudFront.
 - `zone_id`: leave it empty. The pipeline has no rights in Route 53, so every deploy would fail. To use it, a person with admin access must first give the role in `infra/bootstrap` rights to that one zone.

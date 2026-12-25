@@ -45,12 +45,6 @@ variable "domain_live" {
   default     = false
 }
 
-variable "launch_approved" {
-  description = "The owner has approved the launch. Until then the shop cannot be opened."
-  type        = bool
-  default     = false
-}
-
 variable "search_visible" {
   description = "Let search engines show the shop."
   type        = bool
