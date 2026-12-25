@@ -1,0 +1,31 @@
+name: Race test
+# Started by hand. Many buyers want the last plank at the same moment, against a real, temporary DynamoDB table.
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency:
+  group: race
+jobs:
+  race:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production # only this environment may take the AWS role
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: pip install --quiet --disable-pip-version-check boto3==1.45.8
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: eu-north-1
+          allowed-account-ids: "552687213402"
+      - run: python tests/race_aws.py
+        working-directory: app

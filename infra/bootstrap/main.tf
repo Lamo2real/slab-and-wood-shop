@@ -76,6 +76,9 @@ resource "aws_iam_policy" "boundary" {
       Action = ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:BatchWriteItem", "dynamodb:ConditionCheckItem"] },
       { Sid = "Secrets", Effect = "Allow", Resource = "arn:aws:ssm:${local.regional}:parameter/slabwood/prod/*"
       Action = ["ssm:GetParameter", "ssm:GetParameters", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:AddTagsToResource"] },
+      # only through Parameter Store, with the account's free key; a limit without this could block reading secrets
+      { Sid = "SecretsKey", Effect = "Allow", Resource = "arn:aws:kms:${local.regional}:key/*", Action = ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey"]
+      Condition = { StringEquals = { "kms:ViaService" = "ssm.${local.region}.amazonaws.com" } } },
       { Sid = "Pictures", Effect = "Allow", Resource = "arn:aws:s3:::slabwood-prod-*/*", Action = ["s3:GetObject", "s3:PutObject"] },
       { Sid = "Worker", Effect = "Allow", Resource = "arn:aws:lambda:${local.regional}:function:slabwood-prod-*", Action = "lambda:InvokeFunction" },
       { Sid = "Logs", Effect = "Allow", Resource = "arn:aws:logs:${local.regional}:log-group:/aws/lambda/slabwood-prod-*", Action = ["logs:CreateLogStream", "logs:PutLogEvents"] },
@@ -142,6 +145,7 @@ resource "aws_iam_policy" "edge" {
     Statement = [
       { Sid = "CreateApi", Effect = "Allow", Resource = "arn:aws:apigateway:${local.region}::/apis", Action = "apigateway:POST", Condition = { StringEquals = { "aws:RequestTag/app" = "slabwood" } } },
       { Sid = "Apis", Effect = "Allow", Resource = ["arn:aws:apigateway:${local.region}::/apis/*", "arn:aws:apigateway:${local.region}::/tags/*"], Action = ["apigateway:GET", "apigateway:POST", "apigateway:PUT", "apigateway:PATCH", "apigateway:DELETE"] },
+      { Sid = "TagNewStage", Effect = "Allow", Resource = "arn:aws:apigateway:${local.region}::/apis/*/stages", Action = "apigateway:TagResource", Condition = { StringEquals = { "aws:RequestTag/app" = "slabwood" } } },
       { Sid = "ListApis", Effect = "Allow", Resource = "arn:aws:apigateway:${local.region}::/apis", Action = "apigateway:GET" },
       { Sid = "CreateDistribution", Effect = "Allow", Resource = "*", Action = "cloudfront:CreateDistribution", Condition = { StringEquals = { "aws:RequestTag/app" = "slabwood" } } },
       { Sid = "CreateParts", Effect = "Allow", Resource = "*", Action = ["cloudfront:CreateFunction", "cloudfront:CreateKeyValueStore", "cloudfront:CreateOriginAccessControl", "cloudfront:CreateCachePolicy", "cloudfront:CreateOriginRequestPolicy", "cloudfront:CreateResponseHeadersPolicy", "cloudfront:List*"] },
@@ -176,7 +180,9 @@ resource "aws_iam_policy" "guard" {
       { Sid = "NotOtherDistributions", Effect = "Deny", Resource = "arn:aws:cloudfront::${local.account}:distribution/*", Action = "cloudfront:*", Condition = { StringNotEquals = { "aws:ResourceTag/app" = "slabwood" } } },
       { Sid = "NotOtherApis", Effect = "Deny", Resource = ["arn:aws:apigateway:${local.region}::/apis/??????????", "arn:aws:apigateway:${local.region}::/apis/*/stages/*"], Action = "apigateway:*", Condition = { StringNotEquals = { "aws:ResourceTag/app" = "slabwood" } } },
       { Sid = "NotPartsOfOtherApis", Effect = "Deny", Resource = "arn:aws:apigateway:${local.region}::/apis/*/*", Action = "apigateway:*", Condition = { Null = { "aws:ResourceTag/app" = "false" }, StringNotEquals = { "aws:ResourceTag/app" = "slabwood" } } },
-      { Sid = "NoClaimingOtherApis", Effect = "Deny", Resource = "arn:aws:apigateway:${local.region}::/tags/*", Action = "apigateway:*", Condition = { "ForAnyValue:StringEquals" = { "aws:TagKeys" = ["app"] } } },
+      # New APIs and stages may get the tag. "$${*}" is a literal star, which AWS uses for an API that has no id yet.
+      { Sid = "NoClaimingOtherApis", Effect = "Deny", Action = "apigateway:*", Condition = { "ForAnyValue:StringEquals" = { "aws:TagKeys" = ["app"] } }
+      NotResource = ["arn:aws:apigateway:${local.region}::/apis", "arn:aws:apigateway:${local.region}::/apis/*/stages", "arn:aws:apigateway:${local.region}::/tags/*%2Fapis%2F$${*}"] },
     ]
   })
 }

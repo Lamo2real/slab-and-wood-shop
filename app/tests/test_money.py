@@ -1,0 +1,726 @@
+"""Money: one plank is sold once, a code is used once, and every krona at Stripe has an order. Pretend Stripe, pretend table."""
+import contextlib
+import hashlib
+import hmac
+import io
+import json
+import re
+import secrets
+import shutil
+import tempfile
+import threading
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from fnmatch import fnmatchcase
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+from urllib.parse import parse_qsl
+
+from dev.boot import boot, fresh
+from slab import js, market, orders, shop, stripe
+from slab.check import Bad
+from slab.orders import CANCELLED, WAITING
+from slab.store import Busy, delete, key, put, update
+from slab.wire import Query
+
+LIVE, LIVE2, TEST = "rk_live_" + "pretend01", "rk_live_" + "pretend02", "rk_test_" + "pretend03"
+S = ("SETTING", "stripe")
+
+
+class FakeStripe(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self):
+        super().__init__(("127.0.0.1", 0), Handler)
+        self.guard = threading.Lock()
+        self.clear()
+        threading.Thread(target=self.serve_forever, args=(.05,), daemon=True).start()
+
+    def clear(self):
+        self.pages, self.idem, self.hooks, self.calls, self.fail, self.before = {}, {}, {}, [], {}, None
+        self.revoked = set()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+
+    def do(self):
+        f, body = self.server, self.rfile.read(int(self.headers.get("content-length") or 0)).decode()
+        b, path = dict(parse_qsl(body, keep_blank_values=True)), self.path.removeprefix("/v1/")
+        name = f"{self.command} {path}"
+        if f.before:
+            f.before(name)
+        with f.guard:
+            f.calls.append((name, b, dict(self.headers)))
+            code, out = self.answer(f, name, path.split("/"), b)
+        if code == 0:  # the line goes dead
+            return self.connection.close()
+        data = out if isinstance(out, bytes) else json.dumps(out).encode()
+        self.send_response(code)
+        if code == 302:
+            self.send_header("Location", "/v1/checkout/sessions")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    do_GET = do_POST = do_DELETE = do
+
+    def answer(self, f, name, parts, b):
+        for start, (code, out) in f.fail.items():
+            if name.startswith(start):
+                return code, out
+        if self.headers["authorization"].removeprefix("Bearer ") not in {LIVE, LIVE2, TEST} - f.revoked:
+            return 401, {"error": {"message": "bad key"}}
+        if parts[0] == "webhook_endpoints":
+            if self.command == "DELETE":
+                return 200, f.hooks.pop(parts[1], {})
+            h = {"id": "we_" + secrets.token_hex(4), "secret": "pretend-hook"}
+            f.hooks[h["id"]] = h
+            return 200, h
+        if len(parts) == 2:
+            i = self.headers["idempotency-key"]
+            if i not in f.idem:
+                id = f"cs_{len(f.idem) + 1}"
+                f.idem[i] = f.pages[id] = {
+                    "id": id, "url": "https://checkout.example.test/" + id, "status": "open", "payment_status": "unpaid",
+                    "amount_total": int(b["line_items[0][price_data][unit_amount]"]), "currency": "sek",
+                    "client_reference_id": b["client_reference_id"]}
+            return 200, f.idem[i]
+        s = f.pages[parts[2]]
+        if len(parts) == 4:
+            if s["status"] != "open":
+                return 400, {"error": {"message": "not open"}}
+            s["status"] = "expired"
+        return 200, s
+
+
+class Money(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.fake = FakeStripe()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.fake.shutdown()
+        cls.fake.server_close()
+
+    def setUp(self):
+        self.fake.clear()
+        self.dir = tempfile.mkdtemp(prefix="slab-money-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.out = io.StringIO()
+        quiet = contextlib.redirect_stdout(self.out)
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
+        self.time, base = 0, boot({"DATA_DIR": self.dir, "STRIPE_API": f"http://127.0.0.1:{self.fake.server_port}"})
+        self.x = replace(base, now=lambda: time.time_ns() // 1_000_000 + self.time, memo={}, deadline=time.monotonic() + 50)
+        self.p = next(p for p in self.x.store.query("PRODUCT") if p["slug"] == "bookmatch-ek")
+        self.stock(1)
+
+    # ---------- helpers ----------
+    def ctx(self): return fresh(self.x, 50)
+    def product(self): return self.x.store.get("PRODUCT", key(self.p["id"]))
+    def setting(self): return self.x.store.get(*S)
+    def buyers(self, email="kund@example.test"): return (self.x.store.get("BUYER#" + email) or {"n": 0})["n"]
+    def logged(self, event): return f'"event": "{event}"' in self.out.getvalue()
+    def calls(self, start): return [c for c in self.fake.calls if c[0].startswith(start)]
+
+    def stock(self, n):
+        self.x.store.write(update("PRODUCT", key(self.p["id"]), "SET #stock = :n", n=n))
+        self.p = self.product()
+
+    def live(self, mode="live"):
+        stripe.connect(self.x, LIVE if mode == "live" else TEST)
+        self.fake.calls.clear()
+
+    def code(self, code="VINTER", dpk="DISCOUNT", **over):
+        id = self.x.store.next_id("discount")
+        d = {"id": id, "code": code, "kind": "percent", "value": 10, "starts": "2020-01-01", "ends": None, "max_uses": 1,
+             "used": 0, "first_order": 0, "active": 1, "subscriber_id": None, "version": 1, **over}
+        self.x.store.write(put(dpk, key(id), d))
+        self.x.store.write(put("CODE#" + code, "-", {"id": id, "dpk": dpk}))
+        return lambda: self.x.store.get(dpk, key(id))
+
+    def order(self, x, code="", **over):
+        """What shop.py builds from the page the customer saw."""
+        q, s, id = market.quote(x, self.p, code, "Kund@example.test"), x.conf("stripe"), x.store.next_id("order")
+        d = q.get("d") or {}
+        return {"id": id, "ref": f"NS-{id:08X}", "kind": "order", "created": js.iso(x.now()), "product_id": self.p["id"],
+                "product_name": self.p["name"], "wood": self.p["wood"], "category": self.p["category"],
+                "amount": q["total"], "rea": 0, "discount": q["off"], "discount_code": code if q["off"] else "",
+                "discount_id": d.get("id"), "dpk": d.get("dpk", ""), "store": "Stockholm", "pay": "Stripe",
+                "name": "Åsa Kund", "phone": "070", "email": "Kund@example.test",
+                "status": WAITING if s["key"] else "Ny", "test": 0 if s["mode"] == "live" else 1, "token": "hemlig" + str(id),
+                "expires": x.now() // 1000 + 1860, "base": x.cfg.shop_url, **over}
+
+    def buy(self, code="", rev=None, **over):
+        x = self.ctx()
+        o = self.order(x, code, **over)
+        got = orders.reserve(x, o, self.p, code, x.conf("stripe")["rev"] if rev is None else rev)
+        return got, orders.by_ref(x, o["ref"])
+
+    def paid(self, code=""):
+        got, o = self.buy(code)
+        self.assertEqual(got, "ok")
+        self.fake.pages[stripe.pay_page(self.ctx(), o)["id"]].update(status="complete", payment_status="paid")
+        o = stripe.settle(self.ctx(), orders.by_ref(self.x, o["ref"]))
+        self.assertEqual((o["status"], o["paid"]), ("Ny", 1))
+        return o
+
+    def many(self, n, fn):
+        """n people at once. Nobody writes before everyone has read, otherwise the pretend table is so quick that they take turns."""
+        gate, been, send = threading.Barrier(n), threading.local(), self.x.store._transact
+
+        def wait_first(ops):
+            if not getattr(been, "here", False):
+                been.here = True
+                gate.wait(20)
+            return send(ops)
+        with mock.patch.object(self.x.store, "_transact", wait_first), ThreadPoolExecutor(n) as pool:
+            return [f.result() for f in [pool.submit(fn) for _ in range(n)]]
+
+    # ---------- reserve ----------
+    def test_last_plank_is_sold_once(self):
+        self.live()
+        got = self.many(12, self.buy)
+        self.assertEqual(sorted(g for g, _ in got), ["ok"] + ["sold"] * 11)
+        self.assertEqual((self.product()["stock"], self.product()["version"]), (0, self.p["version"] + 1))
+        self.assertEqual([len(self.x.store.query(k)) for k in ("ORDER", "PENDING")], [1, 1])
+        self.assertEqual(self.buyers(), 1)
+
+    def test_one_use_code_is_used_once(self):
+        self.live(), self.stock(20)
+        d = self.code()
+        pages = [self.ctx() for _ in range(8)]
+        ready = [(x, self.order(x, "VINTER")) for x in pages]  # everyone has seen the lower price
+        got = self.many(8, lambda: (lambda t: orders.reserve(*t, self.p, "VINTER", 1))(ready.pop()))
+        self.assertEqual(sorted(got), ["changed"] * 7 + ["ok"])
+        self.assertEqual((d()["used"], self.product()["stock"]), (1, 19))
+
+    def test_first_order_code(self):
+        self.live(), self.stock(20)
+        self.code("HEJ", "PCODE", first_order=1, max_uses=None)
+        ready = [(x, self.order(x, "HEJ")) for x in (self.ctx() for _ in range(6))]
+        got = self.many(6, lambda: (lambda t: orders.reserve(*t, self.p, "HEJ", 1))(ready.pop()))
+        self.assertEqual(sorted(got), ["changed"] * 5 + ["ok"])
+        o = orders.by_id(self.x, self.x.store.query("PENDING")[0]["id"])
+        orders.release(self.x, o)
+        self.assertEqual(self.buyers(), 0)  # a cancelled order does not count, so the code works again
+        self.assertEqual(self.buy("HEJ")[0], "ok")
+
+    def test_test_orders_touch_nothing(self):
+        self.live("test")
+        d, before = self.code(), self.product()
+        got, o = self.buy("VINTER")
+        self.assertEqual((got, o["test"], d()["used"], self.product(), self.buyers()), ("ok", 1, 0, before, 0))
+        self.assertEqual(orders.release(self.x, o)["status"], CANCELLED)
+        self.assertEqual((d()["used"], self.product()), (0, before))
+        self.stock(0)
+        self.assertEqual(self.buy()[0], "sold")
+
+    def test_without_stripe(self):
+        got, o = self.buy()
+        self.assertEqual((got, o["status"], o["test"], orders.pending(self.x)), ("ok", "Ny", 1, []))
+
+    def test_every_answer(self):
+        self.live()
+        x, no = self.ctx(), self.product()
+        o = self.order(x)
+        ask = lambda **k: orders.reserve(self.ctx(), {**o, **k}, self.p, "", 1)
+        self.assertEqual(orders.reserve(x, o, self.p, "", 0), "locked")
+        self.x.store.write(update(*S, "SET #lock_until = :t", t=self.x.now() + 9000))
+        self.assertEqual(ask(), "locked")
+        self.x.store.write(update(*S, "SET #lock_until = :t", t=0))
+        self.assertEqual(ask(amount=o["amount"] - 1), "changed")
+        self.assertEqual(ask(discount_id=5), "changed")
+        for field, bad in (("price", 1), ("published", 0), ("buy_online", 0), ("stock", 0)):
+            self.x.store.write(update("PRODUCT", key(no["id"]), f"SET #{field} = :v", v=bad))
+            self.assertEqual(ask(), "sold", field)
+            self.x.store.write(update("PRODUCT", key(no["id"]), f"SET #{field} = :v", v=no[field]))
+        self.assertEqual((self.product(), self.x.store.query("ORDER"), self.buyers()), (no, [], 0))
+        self.assertEqual(ask(), "ok")
+        self.assertEqual(ask(), "ok")  # the same order once more, after a lost answer
+        self.assertEqual(ask(id=999), "locked")  # another order with the same number is never overwritten
+        self.assertEqual((self.product()["stock"], len(self.x.store.query("ORDER"))), (0, 1))
+        self.x.store.write(delete("PRODUCT", key(no["id"])))
+        self.assertEqual(ask(id=5, ref="NS-5"), "sold")
+
+    def test_sale_price_is_read_fresh(self):
+        self.live()
+        x = self.ctx()
+        x.rows("SALE")  # remembered by the page
+        self.x.store.write(put("SALE", key(1), {"id": 1, "everything": 1, "products": "[]", "kind": "percent", "value": 10,
+                                                "starts": "2020-01-01", "ends": None, "active": 1, "version": 1}))
+        o = self.order(self.ctx())
+        self.assertEqual(o["amount"], self.p["price"] - self.p["price"] // 10)
+        self.assertEqual(orders.reserve(x, {**o, "amount": self.p["price"]}, self.p, "", 1), "changed")
+        self.assertEqual(orders.reserve(x, o, self.p, "", 1), "ok")
+
+    # ---------- payment ----------
+    def test_paid(self):
+        self.live()
+        d = self.code()
+        got, o = self.buy("VINTER")
+        s = stripe.pay_page(self.ctx(), o)
+        o = orders.by_ref(self.x, o["ref"])
+        self.assertEqual((s["amount_total"], o["session"], orders.by_session(self.x, s["id"])), (o["amount"] * 100, s["id"], o))
+        name, body, head = self.calls("POST")[0]
+        self.assertEqual({k.lower(): v for k, v in head.items()}["idempotency-key"], "order-" + o["ref"])
+        self.assertEqual(body["success_url"], f"http://localhost:4180/tack?o={o['ref']}&t={o['token']}")
+        self.assertEqual(body["line_items[0][price_data][product_data][description]"], "Hämtas i Stockholm")
+        self.assertEqual(stripe.settle(self.ctx(), o)["status"], WAITING)  # coming back is no proof of payment
+        self.fake.pages[s["id"]].update(status="complete", payment_status="paid")
+        got = self.many(6, lambda: stripe.settle(self.ctx(), o))
+        self.assertEqual({(g["status"], g["paid"]) for g in got}, {("Ny", 1)})
+        self.assertEqual(stripe.abandon(self.ctx(), o)["paid"], 1)  # paid just before pressing "back"
+        self.assertEqual((self.product()["stock"], d()["used"], self.buyers(), orders.pending(self.x)), (0, 1, 1, []))
+        self.assertFalse(self.logged("paid_without_order"))
+
+    def test_release_gives_back_once(self):
+        self.live()
+        d = self.code()
+        _, o = self.buy("VINTER")
+        self.assertEqual({r["status"] for r in self.many(8, lambda: orders.release(self.ctx(), o))}, {CANCELLED})
+        self.assertEqual((self.product()["stock"], d()["used"], self.buyers(), orders.pending(self.x)), (1, 0, 0, []))
+        self.assertEqual(orders.mark_paid(self.x, o)["status"], CANCELLED)
+
+    def test_release_after_product_and_code_are_deleted(self):
+        self.live()
+        d = self.code()
+        _, o = self.buy("VINTER")
+        self.x.store.write(delete("PRODUCT", key(self.p["id"])))
+        self.x.store.write(delete("DISCOUNT", key(d()["id"])))
+        self.assertEqual(orders.release(self.x, o)["status"], CANCELLED)
+        self.assertIsNone(self.product())
+        self.assertRaises(Bad, orders.set_status, self.x, o["id"], "Ny")
+
+    def test_mismatch_is_never_paid(self):
+        self.live()
+        _, o = self.buy()
+        s = self.fake.pages[stripe.pay_page(self.ctx(), o)["id"]]
+        for wrong in ({"amount_total": 1}, {"currency": "eur"}, {"client_reference_id": "NS-X"}):
+            keep = dict(s)
+            s.update(status="complete", payment_status="paid", **wrong)
+            self.assertRaises(RuntimeError, stripe.settle, self.ctx(), orders.by_ref(self.x, o["ref"]))
+            s.update(keep)
+        self.assertTrue(self.logged("payment_mismatch"))
+        self.assertEqual(orders.by_ref(self.x, o["ref"])["status"], WAITING)
+
+    def test_unclear_answers_keep_the_order(self):
+        self.live()
+        _, o = self.buy()
+        for code, out in ((409, {}), (429, {}), (401, {}), (403, {}), (500, {}), (200, b"<html>"), (302, {}), (0, {})):
+            self.fake.fail = {"POST checkout": (code, out)}
+            self.assertRaises(stripe.StripeError, stripe.settle, self.ctx(), o)
+            self.assertEqual((orders.by_ref(self.x, o["ref"])["status"], self.product()["stock"]), (WAITING, 0), code)
+        self.assertEqual(len(self.calls("GET")), 0)  # no redirect was followed
+        self.fake.fail = {"POST checkout": (400, {"error": {"message": "nej"}})}
+        with self.assertRaisesRegex(stripe.StripeError, "Stripe säger: nej"):
+            stripe.pay_page(self.ctx(), o)
+        self.assertEqual(stripe.settle(self.ctx(), o)["status"], CANCELLED)
+        self.assertEqual(self.product()["stock"], 1)
+
+    def test_stored_500_ends_when_the_page_would_have(self):
+        self.live()
+        _, o = self.buy()
+        self.fake.fail = {"POST checkout": (500, {"error": {"message": "down"}})}  # Stripe repeats it for the same key
+        self.assertRaises(stripe.StripeError, stripe.settle, self.ctx(), o)
+        self.time = (1860 + 62) * 1000
+        n = len(self.fake.calls)
+        self.assertEqual(stripe.settle(self.ctx(), o)["status"], CANCELLED)
+        self.assertEqual((self.product()["stock"], len(self.fake.calls)), (1, n))
+
+    def test_a_page_we_cannot_remember_is_closed(self):
+        self.live()
+        _, o = self.buy()
+        orders.release(self.x, o)
+        self.assertRaises(stripe.StripeError, stripe.pay_page, self.ctx(), o)
+        self.assertEqual(self.fake.idem["order-" + o["ref"]]["status"], "expired")
+
+    def test_lost_session_is_found_again(self):
+        self.live()
+        _, o = self.buy()
+        with mock.patch.object(orders, "save_session", side_effect=Busy):
+            self.assertRaises(stripe.StripeError, stripe.pay_page, self.ctx(), o)
+        s = stripe.pay_page(self.ctx(), o)
+        self.assertEqual((s["id"], s["status"], len(self.fake.pages)), (orders.by_ref(self.x, o["ref"])["session"], "open", 2))
+
+    def test_old_view_cannot_release_a_newer_page(self):
+        self.live()
+        _, old = self.buy()
+        stripe.pay_page(self.ctx(), old)
+        self.assertEqual(orders.release(self.x, old)["status"], WAITING)
+        self.assertEqual(self.product()["stock"], 0)
+
+    def test_abandon(self):
+        self.live()
+        _, o = self.buy()
+        stripe.pay_page(self.ctx(), o)
+        o = orders.by_ref(self.x, o["ref"])
+        self.assertEqual(stripe.abandon(self.ctx(), o)["status"], CANCELLED)
+        self.assertEqual((self.product()["stock"], self.fake.pages[o["session"]]["status"]), (1, "expired"))
+        self.assertIsNone(stripe.abandon(self.ctx(), None))
+
+    def test_token(self):
+        self.live()
+        _, o = self.buy()
+        self.assertEqual(orders.by_token(self.x, o["ref"], o["token"])["id"], o["id"])
+        for ref, t in ((o["ref"], "x"), (o["ref"], None), (o["ref"], ""), (None, o["token"]), ("y" * 9000, "x"), ("NS-0", "")):
+            self.assertIsNone(orders.by_token(self.x, ref, t))
+
+    # ---------- webhook and sweep ----------
+    def hook(self, body, secret="pretend-hook", age=0, raw=None):
+        raw = raw or json.dumps(body).encode()
+        t = str(self.x.now() // 1000 - age)
+        sig = hmac.new(secret.encode(), t.encode() + b"." + raw, hashlib.sha256).hexdigest()
+        return stripe.webhook(self.ctx(), raw, f"t={t},v1=00,v1={sig}")
+
+    def test_webhook(self):
+        self.x.cfg = replace(self.x.cfg, secure=True)
+        self.assertEqual(self.hook({}), 400)  # nothing connected
+        self.live()
+        self.assertEqual(self.setting()["hook_id"], list(self.fake.hooks)[0])
+        _, o = self.buy()
+        s = self.fake.pages[stripe.pay_page(self.ctx(), o)["id"]]
+        e = {"type": "checkout.session.completed", "data": {"object": {"id": s["id"], "payment_status": "paid"}}}
+        self.assertEqual(self.hook(e), 200)
+        self.assertEqual(orders.by_ref(self.x, o["ref"])["status"], WAITING)  # the event alone is no proof
+        s.update(status="complete", payment_status="paid")
+        for bad in ({"secret": "x"}, {"age": 400}, {"age": -400}):
+            self.assertEqual(self.hook(e, **bad), 400)
+        for header in (None, "", "t=1", "t=,v1=", "v1=å", "t=nan,v1=x"):
+            self.assertEqual(stripe.webhook(self.ctx(), b"{}", header), 400)
+        self.assertEqual(orders.by_ref(self.x, o["ref"])["status"], WAITING)
+        self.assertEqual((self.hook(e), self.hook(e)), (200, 200))
+        self.assertEqual(orders.by_ref(self.x, o["ref"])["paid"], 1)
+        self.assertEqual([self.hook(b) for b in ({}, {"data": None}, {"data": {"object": {"id": "cs_x"}}})], [200] * 3)
+
+    def test_failed_payment_event_releases(self):
+        self.x.cfg = replace(self.x.cfg, secure=True)
+        self.live()
+        _, o = self.buy()
+        s = stripe.pay_page(self.ctx(), o)
+        self.fake.pages[s["id"]]["status"] = "complete"
+        self.hook({"type": "checkout.session.async_payment_failed", "data": {"object": {"id": s["id"]}}})
+        self.assertEqual((orders.by_ref(self.x, o["ref"])["status"], self.product()["stock"]), (CANCELLED, 1))
+
+    def test_sweep(self):
+        stripe.sweep(self.ctx(), 5)  # not connected: nothing happens
+        self.live(), self.stock(3)
+        a, b, c = (self.buy()[1] for _ in range(3))
+        for o, how in ((a, {"status": "complete", "payment_status": "paid"}), (b, {"status": "expired"})):
+            self.fake.pages[stripe.pay_page(self.ctx(), o)["id"]].update(how)
+        stripe.pay_page(self.ctx(), c)
+        stripe.sweep(self.ctx(), 5)
+        self.assertEqual(len(orders.pending(self.x)), 3)  # too young
+        self.time = 121_000
+        stripe.sweep(self.ctx(), 0)
+        self.assertEqual(len(orders.pending(self.x)), 3)  # no time left
+        stripe.sweep(self.ctx(), 5)
+        self.assertEqual([orders.by_ref(self.x, o["ref"])["status"] for o in (a, b, c)], ["Ny", CANCELLED, WAITING])
+        self.assertFalse(self.logged("pending_old"))
+        self.time, self.fake.fail = 3_700_000, {"GET": (0, {})}
+        self.assertRaises(stripe.StripeError, stripe.sweep, self.ctx(), 5)
+        self.assertTrue(self.logged("pending_old"))
+
+    # ---------- connecting ----------
+    def test_wrong_keys(self):
+        for k, text in ((None, "ser inte ut"), ("pk_" + "live_x", "publika"), ("sk_" + "live_x", "full tillgång"), ("hej", "ser inte ut"),
+                        ("rk_live_" + "å" * 9, "ser inte ut"), ("rk_live_" + "wrongwrong", "känner inte igen")):
+            with self.assertRaisesRegex(stripe.StripeError, text):
+                stripe.connect(self.ctx(), k)
+        self.assertEqual((self.setting()["key"], self.setting()["lock_until"], self.setting()["rev"]), ("", 0, 0))
+        self.x.cfg = replace(self.x.cfg, secure=True)
+        with self.assertRaisesRegex(stripe.StripeError, "testnyckel"):
+            stripe.connect(self.ctx(), TEST)
+
+    def test_connect_replaces_and_disconnects(self):
+        self.x.cfg = replace(self.x.cfg, secure=True)
+        self.live()
+        first, was = list(self.fake.hooks), self.setting()
+        self.assertNotIn(LIVE, json.dumps(was))
+        with mock.patch.object(self.x.vault, "drop") as drop:
+            stripe.connect(self.x, f" {LIVE2} ")
+            self.assertEqual([c.args[0] for c in drop.call_args_list], [was["key"], was["hook_secret"]])
+        now = self.setting()
+        self.assertEqual((now["rev"], now["last4"], self.x.vault.open(now["key"])), (2, LIVE2[-4:], LIVE2))
+        self.assertEqual(len(self.fake.hooks), 1)
+        self.assertNotEqual(list(self.fake.hooks), first)
+        stripe.set_open(self.x, True)
+        stripe.disconnect(self.x)
+        s = self.setting()
+        self.assertEqual((s["key"], s["hook_secret"], s["open"], s["rev"], self.fake.hooks), ("", "", 0, 3, {}))
+        self.assertFalse(stripe.connected(self.x) or stripe.live(self.x) or stripe.site_open(self.x))
+
+    def test_nobody_connects_while_a_customer_pays(self):
+        self.live()
+        _, o = self.buy()
+        for fn in (lambda: stripe.connect(self.ctx(), LIVE2), lambda: stripe.disconnect(self.ctx())):
+            with self.assertRaisesRegex(stripe.StripeError, "betalar just nu"):
+                fn()
+        self.assertEqual((self.setting()["rev"], self.setting()["lock_until"], self.fake.calls), (1, 0, []))
+
+    def test_a_new_key_saves_the_orders_of_a_revoked_one(self):
+        self.live(), self.stock(2)
+        a, b = (self.buy()[1] for _ in range(2))
+        pages = [self.fake.pages[stripe.pay_page(self.ctx(), o)["id"]] for o in (a, b)]
+
+        def refused(key=LIVE2):
+            with self.assertRaisesRegex(stripe.StripeError, "betalar just nu"):
+                stripe.connect(self.ctx(), key)
+        self.fake.revoked = {LIVE}
+        refused()  # a customer may still be on the payment page
+        self.time, self.fake.revoked = 1_861_000, set()
+        refused()  # the old key still works
+        self.fake.revoked = {LIVE}
+        refused(LIVE)
+        self.fake.fail = {"GET checkout/sessions/" + pages[1]["id"]: (404, {})}
+        refused()  # a key for another account cannot see the payments
+        self.fake.fail = {}
+        with self.assertRaisesRegex(stripe.StripeError, "betalar just nu"):
+            stripe.disconnect(self.ctx())
+        self.assertEqual((self.setting()["rev"], self.setting()["lock_until"]), (1, 0))
+        stripe.connect(self.ctx(), LIVE2)
+        self.assertEqual(self.setting()["last4"], LIVE2[-4:])
+        pages[0].update(status="complete", payment_status="paid")
+        pages[1].update(status="expired")
+        stripe.sweep(self.ctx(), 5)
+        self.assertEqual([orders.by_ref(self.x, o["ref"])["status"] for o in (a, b)], ["Ny", CANCELLED])
+        self.assertEqual((self.product()["stock"], orders.pending(self.x)), (1, []))
+
+    def test_a_revoked_key_and_an_order_without_a_page(self):
+        self.live()
+        self.buy()
+        self.fake.revoked = {LIVE}
+        with self.assertRaisesRegex(stripe.StripeError, "betalar just nu"):
+            stripe.connect(self.ctx(), LIVE2)
+
+    # ---------- the checkout page ----------
+    def checkout(self, **over):
+        x = self.ctx()
+        form = {"pris": self.p["price"], "butik": "Stockholm", "namn": "Åsa", "telefon": "070", "epost": "kund@example.test", **over}
+        return shop.shop_post(x, "/kassa/" + self.p["slug"], Query(js.form(form.items())))
+
+    def lose_the_first_answer(self, after=None):
+        """Stripe makes the page, but the shop never hears of it."""
+        real, seen = stripe._call, []
+
+        def call(x, method, path, *a, **k):
+            got = real(x, method, path, *a, **k)
+            if method == "POST" and path == "checkout/sessions" and not seen:
+                seen.append(1)
+                raise stripe.StripeError(stripe.DOWN)
+            if method == "GET" and after:
+                raise after
+            return got
+        p = mock.patch.object(stripe, "_call", call)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_lost_answer_still_leads_to_the_payment_page(self):
+        self.live()
+        self.lose_the_first_answer()
+        r = self.checkout()
+        self.assertEqual((r.code, r.to), (303, list(self.fake.pages.values())[-1]["url"]))
+        self.assertEqual(len(orders.pending(self.x)), 1)
+
+    def test_lost_answer_twice_gives_the_plank_back(self):
+        self.live()
+        real = stripe.settle
+        self.lose_the_first_answer()
+
+        def settle(x, o):  # the page is found, but Stripe goes away before its address is read
+            o = real(x, o)
+            self.fake.fail = {"GET": (500, {})} if o["status"] == WAITING else {}
+            return o
+        expire = lambda name: name.endswith("/expire") and self.fake.fail.clear()
+        self.fake.before = expire
+        with mock.patch.object(stripe, "settle", settle):
+            self.assertEqual(self.checkout().code, 502)
+        self.assertEqual((self.product()["stock"], orders.pending(self.x)), (1, []))
+
+    def test_one_address_cannot_hold_every_plank(self):
+        self.live(), self.stock(9)
+        codes = [self.checkout(epost=e).code for e in ["kund@example.test"] * 3 + ["KUND@example.test", "annan@example.test"]]
+        self.assertEqual(codes, [303] * 3 + [429, 303])
+        self.assertEqual(self.product()["stock"], 5)
+        self.fake.pages[orders.by_id(self.x, orders.pending(self.x)[0]["id"])["session"]].update(status="complete", payment_status="paid")
+        self.time = 121_000
+        stripe.sweep(self.ctx(), 5)
+        self.assertEqual(self.checkout().code, 303)  # one is paid, so there is room for a new one
+
+    def test_the_shops_rights_cover_its_own_limits_only(self):
+        iam = (Path(__file__).resolve().parents[2] / "infra/iam.tf").read_text("utf-8")
+        allowed = re.findall(r'"(RATE#[^"]*)"', iam.split("shop_both = [")[1].split("]")[0])
+        self.live()
+        with mock.patch.object(self.x.store, "allow", return_value=True) as allow:
+            self.checkout()
+            shop.shop_post(self.ctx(), "/fraga", Query(js.form({"namn": "A", "epost": "a@b.se", "meddelande": "Hej"}.items())))
+            shop.shop_post(self.ctx(), "/nyhetsbrev", Query("epost=a@b.se"))
+            self.x.store.write(update("PRODUCT", key(self.p["id"]), "SET #stock = :z, #soon = :one", z=0, one=1))
+            shop.shop_post(self.ctx(), "/bevaka", Query(f"produkt={self.p['id']}&epost=a@b.se"))
+        used = ["RATE#" + c.args[0] for c in allow.call_args_list]
+        self.assertEqual(len(used), 6)
+        for k in used:
+            self.assertTrue(any(fnmatchcase(k, a) for a in allowed), k)
+        for k in ("RATE#u1", "RATE#nadmin", "RATE#pw1", "RATE#fa@b.se", "RATE#f*"):  # the admin app's
+            self.assertFalse(any(fnmatchcase(k, a) for a in allowed), k)
+
+    def test_nobody_pays_while_connecting(self):
+        self.live()
+        got, seen = [], []
+
+        def during(name):
+            if name == "POST checkout/sessions" and not seen:
+                seen.append(1)
+                got.append(self.buy()[0])
+                with self.assertRaises(stripe.StripeError):  # and two people cannot change the key at once
+                    stripe.disconnect(self.ctx())
+        x = self.ctx()
+        o = self.order(x)  # the page was opened before the change
+        self.fake.before = during
+        stripe.connect(self.ctx(), LIVE2)
+        self.assertEqual((got, orders.reserve(x, o, self.p, "", 1), self.buy()[0]), (["locked"], "locked", "ok"))
+
+    def test_failed_save_leaves_no_trace(self):
+        self.x.cfg = replace(self.x.cfg, secure=True)
+        self.live()
+        was = self.setting()
+
+        def slow(name):  # the lock runs out while Stripe is slow
+            if name == "POST webhook_endpoints":
+                self.time += 61_000
+        self.fake.before = slow
+        with mock.patch.object(self.x.vault, "drop") as drop, self.assertRaises(stripe.StripeError):
+            stripe.connect(self.ctx(), LIVE2)
+        self.assertEqual(self.setting(), was)
+        self.assertEqual((list(self.fake.hooks), drop.call_count), ([was["hook_id"]], 2))
+        self.assertNotIn(was["key"], [c.args[0] for c in drop.call_args_list])
+
+    def test_saved_but_the_answer_was_lost(self):
+        self.live()
+        x = self.ctx()
+        real = x.store
+        x.store = mock.Mock(wraps=real)
+
+        def fake_write(op):
+            done = real.write(op)
+            if "key" in op.vals:
+                raise Busy
+            return done
+        x.store.write.side_effect = fake_write
+        with mock.patch.object(x.vault, "drop") as drop, self.assertRaises(stripe.StripeError):
+            stripe.connect(x, LIVE2)
+        self.assertEqual(drop.call_count, 0)  # the new key is in use, so it must not be deleted
+        self.assertEqual(x.vault.open(self.setting()["key"]), LIVE2)
+
+    def test_opening(self):
+        self.live()
+        with self.assertRaisesRegex(Bad, "lager"):
+            for p in self.x.store.query("PRODUCT"):
+                self.x.store.write(update("PRODUCT", key(p["id"]), "SET #stock = :z", z=0))
+            stripe.set_open(self.x, True)
+        self.stock(1)
+        x = replace(self.ctx(), cfg=replace(self.x.cfg, approved=False))
+        with self.assertRaisesRegex(Bad, "inte godkänd"):
+            stripe.set_open(x, True)
+        stripe.set_open(self.x, True)
+        self.assertTrue(stripe.site_open(self.x))
+        self.assertFalse(stripe.site_open(replace(x, memo={})))
+        stripe.set_steps(self.x, [3, True, 1.0, "2", 9])
+        self.assertEqual(stripe.status(self.x), {"connected": True, "mode": "live", "last4": LIVE[-4:], "open": True, "needLive": False,
+                                                 "steps": [1, 3], "shop": "http://localhost:4180", "sellable": 1})
+        stripe.set_open(self.x, False)
+        self.assertFalse(stripe.site_open(self.x))
+        stripe.disconnect(self.x)
+        with self.assertRaisesRegex(Bad, "Anslut Stripe"):
+            stripe.set_open(self.x, True)
+
+    # ---------- admin ----------
+    def test_cancel_and_undo(self):
+        self.live()
+        d = self.code()
+        o = self.paid("VINTER")
+        state = lambda: (self.product()["stock"], d()["used"], self.buyers())
+        orders.set_status(self.x, o["id"], "Klar att hämta")
+        self.assertEqual(state(), (0, 1, 1))
+        self.many(5, lambda: orders.set_status(self.ctx(), o["id"], CANCELLED))
+        self.assertEqual(state(), (1, 0, 0))
+        self.many(5, lambda: orders.set_status(self.ctx(), o["id"], "Ny"))
+        self.assertEqual(state(), (0, 1, 1))
+        orders.set_status(self.x, o["id"], CANCELLED)
+        self.stock(0)
+        with self.assertRaisesRegex(Bad, "inte längre i lager"):
+            orders.set_status(self.x, o["id"], "Ny")
+        for bad in ("Besvarad", None, ["Ny"], WAITING):
+            with self.assertRaisesRegex(Bad, "Ogiltig status"):
+                orders.set_status(self.x, o["id"], bad)
+
+    def test_remove(self):
+        self.live()
+        o = self.paid()
+        with self.assertRaisesRegex(Bad, "Avsluta eller avbryt"):
+            orders.remove(self.x, o["id"])
+        orders.set_status(self.x, o["id"], "Hämtad")
+        orders.remove(self.x, o["id"])
+        kept = orders.by_id(self.x, o["id"])
+        self.assertEqual([kept[k] for k in ("name", "phone", "email", "message", "token", "session", "hidden", "amount", "wood")],
+                         [""] * 6 + [1, o["amount"], self.p["wood"]])
+        self.assertEqual((orders.listing(self.x), orders.by_ref(self.x, o["ref"]), orders.by_session(self.x, o["session"])), ([], None, None))
+        self.assertEqual(self.buyers(), 0)
+        for fn in (lambda: orders.remove(self.x, o["id"]), lambda: orders.set_status(self.x, o["id"], "Ny")):
+            with self.assertRaises(Bad) as e:
+                fn()
+            self.assertEqual(e.exception.http, 404)
+
+    def test_remove_cancelled(self):
+        self.live(), self.stock(2)
+        self.paid()
+        _, o = self.buy()
+        with self.assertRaisesRegex(Bad, "betalar just nu"):
+            orders.remove(self.x, o["id"])
+        orders.release(self.x, o)
+        orders.remove(self.x, o["id"])
+        self.assertIsNone(orders.by_id(self.x, o["id"]))
+        self.assertEqual(self.buyers(), 1)  # the paid order still counts, the cancelled one is not taken off twice
+
+    def test_questions_never_push_out_orders(self):
+        def rows(kind, n):
+            for _ in range(n):
+                i = self.x.store.next_id("order")
+                self.x.store.write(put("ORDER", key(i), {**orders.EMPTY, "id": i, "ref": f"NS-{i}", "kind": kind, "created": ""}))
+        rows("order", 3), rows("question", 205), rows("order", 1)
+        L = orders.listing(self.x)
+        self.assertEqual([sum(o["kind"] == k for o in L) for k in ("order", "question")], [4, 200])
+        self.assertEqual([o["id"] for o in L], sorted((o["id"] for o in L), reverse=True))
+
+    def test_the_list_stops_reading_when_it_is_full(self):
+        def newest(pk):
+            for i in range(9999, 0, -1):
+                yield {"id": i, "kind": "order" if i % 2 else "question"}
+                read.append(i)
+        read = []
+        x = SimpleNamespace(store=SimpleNamespace(newest=newest))
+        self.assertEqual((len(orders.listing(x)), len(read) < 1100), (700, True))
+
+    def test_question_and_listing(self):
+        base = {"created": js.iso(self.x.now()), "name": "A", "email": "a@example.test", "message": "Hej"}
+        for i in range(3):
+            orders.question(self.x, {**base, "id": self.x.store.next_id("order"), "ref": f"NS-{i}"})
+        L = orders.listing(self.x)
+        self.assertEqual([o["ref"] for o in L], ["NS-2", "NS-1", "NS-0"])
+        self.assertEqual(list(L[0])[-3:], ["rea", "discount", "discount_code"])
+        self.assertEqual((L[0]["kind"], L[0]["status"], L[0]["amount"]), ("question", "Ny", None))
+        orders.set_status(self.x, L[0]["id"], "Besvarad")
+        with self.assertRaisesRegex(Bad, "Ogiltig status"):
+            orders.set_status(self.x, L[0]["id"], "Hämtad")
+        orders.remove(self.x, L[0]["id"])
+        self.assertIsNone(orders.by_id(self.x, L[0]["id"]))
+        self.assertEqual(self.buyers("a@example.test"), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

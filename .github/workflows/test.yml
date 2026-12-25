@@ -1,25 +1,79 @@
 name: Test
+# deploy.yml runs this same file on main before every deploy, so there is no separate run for main here.
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_call:
 permissions:
   contents: read
 jobs:
-  test:
+  python:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: pip install --quiet --disable-pip-version-check -r app/requirements-dev.txt
+      - name: Unit tests
+        run: python -m unittest discover tests
+        working-directory: app
+      - name: The package for AWS can be built
+        run: python tools/build_zip.py
+
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.15.8
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive infra
+      - name: Validate, without signing in to AWS
+        run: |
+          for d in infra infra/bootstrap; do
+            terraform -chdir=$d init -backend=false -input=false -lockfile=readonly
+            terraform -chdir=$d validate
+          done
+
+  # The required check of the branch. It covers the other jobs too.
+  test:
+    needs: [python, terraform]
+    # Without this, a failed job above would make this one "skipped", and GitHub lets a skipped check through.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
+          persist-credentials: false
       - name: No secrets in the code
         run: scripts/secrets.sh "$RANGE"
         env:
           RANGE: ${{ github.event_name == 'pull_request' && format('origin/{0}..HEAD', github.base_ref) || 'HEAD' }}
-      - name: All tests
-        run: npm test
+      - name: The other jobs passed
+        run: |
+          echo "$RESULTS"
+          [ "$RESULTS" = "success success" ]
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: pip install --quiet --disable-pip-version-check -r app/requirements-dev.txt
+      - name: The whole shop, through its web addresses
+        run: node --test app.test.js
+        working-directory: app
+      - name: Same answers as the first version
+        run: python tests/parity.py
         working-directory: app

@@ -5,11 +5,22 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import tls from 'node:tls';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { stats, range, valid } from './stats.js';
+
+const PY = process.env.PYTHON || 'python3', HERE = import.meta.dirname;
+// Runs Python in the app folder and gives back what it printed.
+const py = (code, env = {}, input = '') => execFileSync(PY, ['-c', code], { cwd: HERE, env: { ...process.env, PYTHONIOENCODING: 'utf-8', ...env }, input }).toString();
+// The shop is written in Python: these three pass JSON to slab/stats.py and back.
+const bridge = name => (...a) => JSON.parse(py(`import sys; from slab import js, stats; print(js.dumps(stats.${name}(*js.loads(sys.stdin.buffer.read()))))`, {}, JSON.stringify(a)));
+const stats = bridge('stats'), range = bridge('rng'), valid = bridge('valid');
+// One stored item as it is, or null. Reads a copy, so the running shop's own file is left alone.
+const stored = (pk, id) => { const C = mkdtempSync(join(tmpdir(), 'slab-')); try { copyFileSync(join(D, 'shop.db'), join(C, 'shop.db')); return JSON.parse(py(`
+import json, os
+from dev.ddb import open_table
+from slab.store import Store, key
+print(json.dumps(Store(*open_table(os.environ["DATA_DIR"]), lambda: 0).get("${pk}", key(${id}))))`, { DATA_DIR: C })); } finally { rmSync(C, { recursive: true }); } };
 
 const D = mkdtempSync(join(tmpdir(), 'slab-')), P = 4391, SHOP = `localhost:${P}`, ADM = `admin.localhost:${P}`;
 const KEY = 'rk_live_' + 'pretend0001', TKEY = 'rk_test_' + 'pretend0002';
@@ -32,7 +43,7 @@ before(async () => {
     if (!m[1]) { const i = q.headers['idempotency-key']; if (idem.has(i)) return out(200, idem.get(i)); const id = 'cs_' + ++n, o = { id, url: 'https://checkout.stripe.com/c/' + id, status: 'open', payment_status: 'unpaid', amount_total: +b.get('line_items[0][price_data][unit_amount]'), currency: b.get('line_items[0][price_data][currency]'), client_reference_id: b.get('client_reference_id'), success: b.get('success_url'), cancel: b.get('cancel_url'), exp: +b.get('expires_at') }; ses.set(id, o); idem.set(i, o); return out(200, o); }
     const o = ses.get(m[1]); if (m[2]) { if (o.status !== 'open') return out(400, { error: { message: 'not open' } }); o.status = 'expired'; } out(200, o);
   }); }).listen(4392);
-  child = spawn(process.execPath, ['server.js'], { cwd: import.meta.dirname, env: { ...process.env, PORT: P, DATA_DIR: D, STRIPE_API: 'http://127.0.0.1:4392' }, stdio: ['ignore', 'pipe', 'inherit'] });
+  child = spawn(PY, ['-m', 'dev.server'], { cwd: import.meta.dirname, env: { ...process.env, PORT: P, DATA_DIR: D, STRIPE_API: 'http://127.0.0.1:4392' }, stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise(r => child.stdout.on('data', d => String(d).includes('Admin:') && r()));
 });
 after(() => { child.kill(); stripe.close(); stripe.closeAllConnections(); rmSync(D, { recursive: true }); });
@@ -250,32 +261,54 @@ test('statistics in the admin app: login, snapshot, deleted order keeps the sale
   assert.equal((await api('orders/' + one.o.id, 'DELETE')).code, 400); await api('orders/' + one.o.id, 'PUT', { status: 'Hämtad' }); for (const x of [one, two]) assert.equal((await api('orders/' + x.o.id, 'DELETE')).code, 200);
   const after = await get(''); assert.deepEqual([after.total, after.n, after.cancelled], [now.total, now.n, now.cancelled]); assert.doesNotMatch(JSON.stringify([after, await get('12m')]), /@|Hemlig|070/);
   assert.ok(!(await api('orders')).j.some(o => [one.o.id, two.o.id].includes(o.id))); assert.equal((await api('orders/' + one.o.id, 'PUT', { status: 'Ny' })).code, 404); assert.equal((await api('orders/' + one.o.id, 'DELETE')).code, 404); assert.equal((await page(local(one.s.success))).code, 404);
-  const db = new DatabaseSync(join(D, 'shop.db')), row = id => db.prepare('SELECT * FROM orders WHERE id=?').get(id); try {
+  { const row = id => stored('ORDER', id) ?? undefined;
     const r = row(one.o.id); assert.deepEqual([r.name, r.phone, r.email, r.message, r.token, r.session, r.hidden, r.wood, r.category, r.amount], ['', '', '', '', '', '', 1, 'Provträ', 'mobler', 5000]);
     await api('products/' + p.id, 'DELETE'); const q = (await api('products', 'POST', b)).j; assert.ok(q.id > p.id); await api('products/' + q.id, 'DELETE'); assert.equal((await get('')).total, now.total); // a new product never inherits old sales
     const ask = (await api('orders')).j.find(o => o.kind === 'question'); await api('orders/' + ask.id, 'DELETE'); assert.equal(row(ask.id), undefined); const t = (await api('orders')).j.find(o => o.test); await api('orders/' + t.id, 'PUT', { status: 'Hämtad' }); await api('orders/' + t.id, 'DELETE'); assert.equal(row(t.id), undefined);
-  } finally { db.close(); }
+  }
   assert.match((await req(ADM, '/stats.js')).h['content-type'], /javascript/);
 });
-test('older databases get wood and category on their orders', () => {
-  const E = mkdtempSync(join(tmpdir(), 'slab-')), run = code => execFileSync(process.execPath, ['--input-type=module', '-e', `const { db, all } = await import(${JSON.stringify(import.meta.dirname + '/db.js')}); ${code}`], { env: { ...process.env, DATA_DIR: E } }).toString().trim(); try {
-    run("for (const [t, c] of [['orders', 'wood'], ['orders', 'category'], ['orders', 'hidden'], ['products', 'created']]) db.exec(`ALTER TABLE ${t} DROP COLUMN ${c}`); for (const [r, id] of [['a', 1], ['b', 999]]) db.exec(`INSERT INTO orders(ref,kind,created,product_id,name,email,status) VALUES('${r}','order','2026-01-01',${id},'x','x','Ny')`);");
-    const read = "console.log(JSON.stringify([all('SELECT wood,category,hidden FROM orders ORDER BY ref'), all(\"SELECT COUNT(*) n FROM products WHERE created<>''\")]))", want = '[[{"wood":"Ek","category":"bordsplankor","hidden":0},{"wood":"","category":"","hidden":0}],[{"n":0}]]'; assert.equal(run(read), want); assert.equal(run("db.exec(\"UPDATE products SET wood='Alm' WHERE id=1\"); " + read), want); assert.equal(run(read), want);
-  } finally { rmSync(E, { recursive: true }); }
+test('orders keep the wood and category they were sold with, and numbers are never used again', async () => {
+  const b = { name: 'Minnesplanka', category: 'mobler', wood: 'Alm', price: 4000, buy_online: 1, stock: 2, published: 1, specs: [], images: [] }, total = async () => { const s = (await api('stats')).j; return [s.total, s.n]; };
+  const p = (await api('products', 'POST', b)).j, was = await total(); assert.equal((await buy(p.slug, 4000)).code, 303); const s = lastSes(); s.status = 'complete'; s.payment_status = 'paid'; await page(local(s.success));
+  const o = (await api('orders')).j.find(o => o.ref === s.client_reference_id), kept = () => { const r = stored('ORDER', o.id); return [r.product_id, r.wood, r.category, r.hidden]; }, want = [p.id, 'Alm', 'mobler', 0]; assert.deepEqual(kept(), want);
+  assert.equal((await api('products/' + p.id, 'PUT', { ...(await product(p.slug)), wood: 'Ek', category: 'bordsplankor' })).code, 200); assert.equal(stored('PRODUCT', p.id).wood, 'Ek'); assert.deepEqual(kept(), want); // what the product says later changes nothing
+  assert.equal((await api('products/' + p.id, 'DELETE')).code, 200); assert.equal(stored('PRODUCT', p.id), null); assert.deepEqual(kept(), want);
+  const q = (await api('products', 'POST', b)).j; assert.ok(q.id > p.id); assert.equal(q.slug, p.slug); assert.deepEqual(await total(), [was[0] + 4000, was[1] + 1]); assert.deepEqual(kept(), want); // same name and address, but not the old one's number or sales
+  assert.equal((await api('products/' + q.id, 'DELETE')).code, 200); const last = (await api('products', 'POST', b)).j; assert.ok(last.id > q.id); assert.equal((await api('products/' + last.id, 'DELETE')).code, 200);
 });
 test('on a real domain setup needs the private link, and links expire', () => {
   const E = mkdtempSync(join(tmpdir(), 'slab-')); try {
-    const out = execFileSync(process.execPath, ['--input-type=module', '-e', `
-      const { api } = await import(${JSON.stringify(import.meta.dirname + '/admin.js')}), { run } = await import(${JSON.stringify(import.meta.dirname + '/db.js')}), fs = await import('node:fs');
-      const c = (p, b, ck = '') => api({ method: b ? 'POST' : 'GET', headers: { cookie: ck } }, p, b || {}, true), f = { username: 'a', email: 'a@example.test', password: 'ett-langt-losen' }, file = process.env.DATA_DIR + '/setup-link.txt', code = fs.readFileSync(file, 'utf8').trim().split('/').pop(), R = [];
-      R.push((await c('start')).body.needLink, (await c('setup', f)).code, (await c('setup', { ...f, code: 'x' })).code); const ok = await c('setup', { ...f, code }); R.push(ok.headers['Set-Cookie'].includes('; Secure'), fs.existsSync(file), (await c('setup', { ...f, code })).code);
-      const u = await c('users', { username: 'b', email: 'b@example.test' }, ok.headers['Set-Cookie'].split(';')[0]); R.push(u.body.url.startsWith('https://admin.example.test/#/losenord/')); run('UPDATE links SET expires=1'); R.push((await c('link', { token: u.body.url.split('/').pop() })).code); console.log('R' + JSON.stringify(R));`], { env: { ...process.env, DATA_DIR: E, HTTPS: '1', SHOP_HOST: 'example.test', ADMIN_HOST: 'admin.example.test' } }).toString();
+    const out = py(`
+import json, os
+from dev.boot import boot
+from slab import admin
+from slab.store import update
+from slab.vault import sha
+from slab.wire import Request
+x = boot(); R = []; file = os.environ["DATA_DIR"] + "/setup-link.txt"
+code = open(file).read().strip().split("/")[-1]
+f = dict(username="a", email="a@example.test", password="ett-langt-losen")
+def c(p, b=None, ck=""): return admin.api(x, Request("POST" if b else "GET", {"cookie": ck}), p, b or {})
+R += [c("start").body["needLink"], c("setup", f).code, c("setup", {**f, "code": "x"}).code]
+ok = c("setup", {**f, "code": code})
+R += ["; Secure" in ok.cookies[0], os.path.exists(file), c("setup", {**f, "code": code}).code]
+u = c("users", dict(username="b", email="b@example.test"), ok.cookies[0].split(";")[0])
+R.append(u.body["url"].startswith("https://admin.example.test/#/losenord/"))
+t = u.body["url"].split("/")[-1]; x.store.write(update("LINK#" + sha(t), "-", "SET #expires = :e", e=1))
+R.append(c("link", dict(token=t)).code); print("R" + json.dumps(R, separators=(",", ":")))`, { DATA_DIR: E, HTTPS: '1', SHOP_HOST: 'example.test', ADMIN_HOST: 'admin.example.test' });
     assert.equal(out.split('\n').find(l => l.startsWith('R')), 'R[true,403,403,true,false,403,true,400]');
   } finally { rmSync(E, { recursive: true }); }
 });
 test('mail goes out over an encrypted connection', async () => {
   const E = mkdtempSync(join(tmpdir(), 'slab-')), k = join(E, 'k.pem'), c = join(E, 'c.pem'); execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', k, '-out', c, '-days', '2', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'], { stdio: 'ignore' });
   let log = '', data = false; const srv = tls.createServer({ key: readFileSync(k), cert: readFileSync(c) }, s => { s.on('error', () => {}); s.write('220 hej\r\n'); s.on('data', d => { log += d; if (data) { if (log.endsWith('\r\n.\r\n')) { data = false; s.write('250 ok\r\n'); } } else if (/^EHLO/.test(d)) s.write('250-localhost\r\n250 AUTH PLAIN\r\n'); else if (/^AUTH/.test(d)) s.write('235 ok\r\n'); else if (/^DATA/.test(d)) { data = true; s.write('354 go\r\n'); } else if (/^QUIT/.test(d)) s.end('221 bye\r\n'); else s.write('250 ok\r\n'); }); });
-  await new Promise(r => srv.listen(0, r)); const go = extra => new Promise(ok => { const p = spawn(process.execPath, ['--input-type=module', '-e', `const { sendMail } = await import(${JSON.stringify(import.meta.dirname + '/mail.js')}); try { await sendMail('till@example.test', 'Lösenord', 'Välj här åäö'); console.log('SENT'); } catch (e) { console.log('FAIL'); }`], { env: { ...process.env, DATA_DIR: E, SMTP_HOST: 'localhost', SMTP_PORT: srv.address().port, SMTP_USER: 'fran@example.test', SMTP_PASS: 'prov', ...extra } }); let o = ''; p.stdout.on('data', d => o += d); p.on('close', () => ok(o.trim())); });
-  try { assert.equal(await go({ NODE_EXTRA_CA_CERTS: c }), 'SENT'); assert.match(log, /RCPT TO:<till@example\.test>/); assert.ok(Buffer.from(log.split('base64\r\n\r\n')[1].split('\r\n.')[0], 'base64').toString().includes('Välj här åäö')); log = ''; assert.equal(await go({}), 'FAIL'); assert.doesNotMatch(log, /AUTH/); } finally { srv.close(); rmSync(E, { recursive: true }); }
+  await new Promise(r => srv.listen(0, r)); const go = extra => new Promise(ok => { const p = spawn(PY, ['-c', `
+from dev.boot import boot
+from slab import mail
+x = boot()
+try:
+    mail.send(x, 'till@example.test', 'Lösenord', 'Välj här åäö'); print('SENT')
+except mail.MailError: print('FAIL')`], { cwd: HERE, env: { ...process.env, DATA_DIR: E, SMTP_HOST: 'localhost', SMTP_PORT: srv.address().port, SMTP_USER: 'fran@example.test', SMTP_PASS: 'prov', ...extra } }); let o = ''; p.stdout.on('data', d => o += d); p.on('close', () => ok(o.trim())); });
+  try { assert.equal(await go({ SSL_CERT_FILE: c }), 'SENT'); assert.match(log, /RCPT TO:<till@example\.test>/); assert.ok(Buffer.from(log.split('base64\r\n\r\n')[1].split('\r\n.')[0], 'base64').toString().includes('Välj här åäö')); log = ''; assert.equal(await go({}), 'FAIL'); assert.doesNotMatch(log, /AUTH/); } finally { srv.close(); rmSync(E, { recursive: true }); }
 });

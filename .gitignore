@@ -12,6 +12,10 @@ app/data-demo/
 *.db*
 node_modules/
 __pycache__/
+.venv/
+# made by tools/build_zip.py and Terraform
+/build/
+*.tfplan
 .DS_Store
 # working material from the design phase
 /research/
