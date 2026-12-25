@@ -46,11 +46,11 @@ kx=n['KASSA']; open(f'{HERE}/views/kassa.html','w').write(web(doc('Kassa',kx[:kx
 css=open(f'{D}/style.css').read().replace('url(font/','url(/font/')+'''
 /* live form controls, drawn like the design's fields */
 .hp{position:absolute;left:-9999px}
-button.btn{border:0;font-family:inherit;font-size:16px;cursor:pointer}button.btn.xl{font-size:19px}
-.fld input,.fld textarea{display:block;width:100%;height:52px;border:1px solid var(--sage-deep);border-radius:0;background:var(--paper);padding:0 16px;font:inherit;color:var(--ink)}.fld textarea{height:148px;padding:13px 16px;resize:vertical}
-label.opt{cursor:pointer;position:relative}.opt input{position:absolute;opacity:0}.opt .rd{background:var(--paper)}
+button.btn{border:0;font-family:inherit;font-size:16px;}button.btn.xl{font-size:19px}
+.fld input,.fld textarea{display:block;width:100%;height:52px;border:1px solid var(--sage-deep);border-radius:0;background:var(--paper);padding:0 16px;font:inherit;color:var(--ink)}.fld textarea{height:auto;min-height:148px;max-height:60vh;field-sizing:content;resize:none;padding:13px 16px}
+label.opt{position:relative}.opt input{position:absolute;opacity:0}.opt .rd{background:var(--paper)}
 .opt:has(input:checked){border:2px solid var(--ink);padding:17px 15px}.opt:has(input:checked) .rd{border:6px solid var(--ink)}.opt:has(input:focus-visible){outline:2px solid var(--ink);outline-offset:3px}
-.msg{border:2px solid var(--ink);padding:16px 18px;margin-bottom:24px}.sold{background:var(--sage-pale);color:var(--ink);cursor:default}
+.msg{border:2px solid var(--ink);padding:16px 18px;margin-bottom:24px}.sold{background:var(--sage-pale);color:var(--ink);}
 .thumbs{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:12px}.thumbs div{aspect-ratio:1;overflow:hidden}
 .btn:hover{background:#2f3230}.btn.o:hover{background:var(--sage-pale)}a.sold:hover,.sold:hover{background:var(--sage-pale)}
 '''

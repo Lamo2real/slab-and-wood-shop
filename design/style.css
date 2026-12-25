@@ -1,6 +1,10 @@
 @font-face{font-family:"Slab Facett";src:url(font/SlabFacett.woff2) format("woff2");font-display:swap}
 @font-face{font-family:"Inter";src:url(font/Inter.woff2) format("woff2");font-weight:400 600;font-display:swap}
 :root{--paper:#FAFAFA;--ink:#141514;--sage:#8C9695;--sage-deep:#566160;--sage-pale:#E4E8E6;--line:#CDD3D1;--m:48px;--gap:24px;--sec:128px}
+/* The pointer is the normal arrow everywhere and never changes. What it is over reacts instead. This is the only rule about it. */
+*,::before,::after,::backdrop,::file-selector-button{cursor:default!important}
+::-webkit-calendar-picker-indicator,::-webkit-search-cancel-button,::-webkit-inner-spin-button{cursor:default!important}
+a,img{-webkit-user-drag:none}
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:var(--paper);color:var(--ink);font:400 16px/1.6 Inter,sans-serif;-webkit-font-smoothing:antialiased}
 .page{container:page/inline-size;background:var(--paper);overflow:hidden;position:relative}

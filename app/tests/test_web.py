@@ -3,6 +3,7 @@ import base64
 import http.client
 import json
 import os
+import re
 import socket
 import tempfile
 import threading
@@ -322,6 +323,22 @@ class Local(unittest.TestCase):
             self.x.kick()
         self.assertEqual(run.call_args.args[1], {"job": "kick"})
 
+
+
+class Pointer(unittest.TestCase):
+    """The owner wants the normal arrow everywhere. Whatever the pointer is over reacts instead."""
+
+    def test_nothing_changes_the_pointer(self):
+        app = Path(__file__).resolve().parent.parent
+        lock = "*,::before,::after,::backdrop,::file-selector-button{cursor:default!important}"
+        for css in ("public/style.css", "admin/app.css"):
+            self.assertIn(lock, (app / css).read_text("utf-8"), css)
+        files = [f for d in ("public", "admin", "views", "slab") for f in (app / d).rglob("*") if f.suffix in (".css", ".js", ".html", ".py")]
+        self.assertGreater(len(files), 30)
+        for f in [*files, app / "theme.css", app / "make_views.py"]:
+            text = f.read_text("utf-8")
+            self.assertEqual(set(re.findall(r"cursor\s*:\s*([^;}'\"]+)", text)) - {"default!important"}, set(), f.name)
+            self.assertNotRegex(text, r"style\.cursor|resize:\s*(vertical|horizontal|both)", f.name)  # the corner of a text box has its own pointer
 
 if __name__ == "__main__":
     unittest.main()

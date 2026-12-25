@@ -1,3 +1,4 @@
+addEventListener('dragstart', e => { if (e.target.closest?.('a,img')) e.preventDefault(); }); // dragging a link or picture would change the pointer
 // Gentle scrolling: rings that grow like a tree as you read, and content that settles into place.
 (() => {
   const still = matchMedia('(prefers-reduced-motion:reduce)').matches, root = document.documentElement;
