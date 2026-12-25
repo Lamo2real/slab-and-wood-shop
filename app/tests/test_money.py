@@ -20,6 +20,8 @@ from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import parse_qsl
 
+from botocore.exceptions import ClientError
+
 from dev.boot import boot, fresh
 from slab import js, market, orders, shop, stripe
 from slab.check import Bad
@@ -570,6 +572,247 @@ class Money(unittest.TestCase):
         for k in ("RATE#u1", "RATE#nadmin", "RATE#pw1", "RATE#fa@b.se", "RATE#f*"):  # the admin app's
             self.assertFalse(any(fnmatchcase(k, a) for a in allowed), k)
 
+    # ---------- the customer comes back ----------
+    ME = "m" * 32
+
+    def back(self, kop=ME, path=None, kod=""): return shop.shop_get(self.ctx(), path or "/kassa/" + self.p["slug"], Query(), kod, kop)
+
+    def press(self, kop=ME, **over):
+        form = {"pris": self.p["price"], "butik": "Stockholm", "namn": "Åsa", "telefon": "070", "ort": "Umeå", "epost": "kund@example.test", **over}
+        return shop.shop_post(self.ctx(), "/kassa/" + self.p["slug"], Query(js.form(form.items())), kop)
+
+    def waiting(self): return [orders.by_id(self.x, w["id"]) for w in orders.pending(self.x)]
+    def pay(self): list(self.fake.pages.values())[-1].update(status="complete", payment_status="paid")
+
+    def test_back_and_pay_again_gives_the_same_payment_page(self):
+        self.live()
+        first = self.press()
+        page = self.back()
+        self.assertEqual(page.code, 200)
+        for t in ("Du har redan börjat betala.", 'value="kund@example.test"', 'value="Åsa"'):
+            self.assertIn(t, page.html)
+        self.assertNotIn("data-fel", page.html)
+        self.assertIn("Fortsätt ditt köp", self.back(path="/produkt/" + self.p["slug"]).html)
+        again = self.press()
+        self.assertEqual((again.code, again.to, first.to), (303, first.to, first.to))
+        self.assertEqual((len(self.x.store.query("ORDER")), self.product()["stock"]), (1, 0))
+
+    def test_nobody_else_gets_that_order(self):
+        self.live()
+        self.press()
+        o = self.waiting()[0]
+        self.assertNotIn(self.ME, json.dumps(o))
+        for kop in ("", "x" * 32):  # the same details and address, but another browser
+            r = self.press(kop)
+            self.assertEqual((r.code, r.to), (409, None))
+            self.assertIn("Någon hann före", r.html)
+            self.assertEqual(self.back(kop).to, "/produkt/" + self.p["slug"])
+            self.assertNotIn("Fortsätt ditt köp", self.back(kop, "/produkt/" + self.p["slug"]).html)
+        self.assertEqual(self.waiting(), [o])
+
+    def test_back_with_other_details_closes_the_old_page(self):
+        self.live()
+        self.press()
+        old = self.waiting()[0]
+        r = self.press(butik="Göteborg")
+        now, = self.waiting()
+        self.assertEqual((r.code, r.to), (303, self.fake.pages[now["session"]]["url"]))
+        self.assertEqual((now["store"], self.fake.pages[old["session"]]["status"]), ("Göteborg", "expired"))
+        self.assertEqual((orders.by_id(self.x, old["id"])["status"], self.product()["stock"], self.buyers()), (CANCELLED, 0, 1))
+
+    def test_never_charged_twice(self):
+        self.live(), self.stock(2)
+        self.press()
+        o = self.waiting()[0]
+        self.pay()
+        tack = f"/tack?o={o['ref']}&t={o['token']}"
+        self.assertEqual(self.press(namn="Annan").to, tack)  # paid, but the shop had not heard of it
+        self.assertEqual(self.press().to, tack)              # an old form
+        self.assertEqual((len(self.x.store.query("ORDER")), self.product()["stock"]), (1, 1))
+        page = self.back().html
+        self.assertIn("Betalar du igen köper du en till.", page)
+        self.assertIn('name="igen" value="1"', page)
+        self.assertNotIn(self.press(igen="1").to, (None, tack))  # one more, on purpose
+        self.pay()
+        self.press(igen="1")
+        self.assertEqual((self.back().code, self.back().to.split("?")[0]), (303, "/tack"))  # sold out, and it is theirs
+
+    def test_paid_but_not_confirmed_is_not_ordered_again(self):
+        self.live()
+        self.press()
+        list(self.fake.pages.values())[-1]["status"] = "complete"  # Stripe is still working on it
+        for over in ({}, {"namn": "Annan"}):
+            self.assertTrue(self.press(**over).to.startswith("/tack?"))
+        self.assertEqual(len(self.x.store.query("ORDER")), 1)
+
+    def test_a_code_works_when_the_customer_comes_back(self):
+        self.live()
+        d = self.code(first_order=1)
+        less = self.p["price"] - self.p["price"] // 10
+        first = self.press(pris=less, kod="vinter")
+        page = self.back().html
+        self.assertIn("Koden är inlagd.", page)
+        self.assertIn(f'name="pris" value="{less}"', page)
+        self.assertEqual(self.press(pris=less, kod="VINTER").to, first.to)
+        self.assertEqual(self.press(pris=less, kod="VINTER", ort="Lund").code, 303)
+        self.assertEqual((d()["used"], self.buyers(), self.waiting()[0]["amount"]), (1, 1, less))
+        self.press(ort="Lund")  # without the code, and then with it again
+        self.assertIn("Koden är inlagd.", self.press(kod="VINTER", anvand="1").html)
+        self.assertEqual(self.press(pris=less, kod="VINTER").code, 303)
+        self.assertEqual((d()["used"], self.buyers()), (1, 1))
+
+    def test_a_refused_code_then_back(self):
+        self.live()
+        first = self.press(kod="FEL", visatfel="FEL")
+        self.assertEqual((self.press(kod="FEL", visatfel="FEL").to, first.code), (first.to, 303))
+        self.assertIn("Koden finns inte", self.press(kod="FEL").html)  # a code typed after coming back is not ignored
+        self.assertEqual(len(self.waiting()), 1)
+
+    def test_stripe_down_and_up_again(self):
+        self.live()
+        d = self.code()
+        less = self.p["price"] - self.p["price"] // 10
+        self.fake.fail = {"POST": (500, {})}
+        r = self.press(pris=less, kod="VINTER")
+        self.assertEqual(r.code, 502)
+        self.assertIn("Koden är inlagd.", r.html)
+        for over in ({}, {"namn": "Annan"}):
+            r = self.press(**{"pris": less, "kod": "VINTER", **over})
+            self.assertEqual(r.code, 502)
+            self.assertIn("Du har redan ett köp av den här varan", r.html)
+        self.assertEqual(len(self.x.store.query("ORDER")), 1)
+        self.fake.fail = {}
+        self.assertTrue(self.press(pris=less, kod="VINTER").to.startswith("https://checkout.example.test/"))
+        self.assertEqual((len(self.x.store.query("ORDER")), d()["used"]), (1, 1))
+
+    def test_double_click(self):
+        self.live()
+        real, slow = stripe._call, threading.Event()
+
+        def call(x, method, path, *a, **k):  # Stripe refuses the same key while it is still working on the first request
+            if method == "POST" and path == "checkout/sessions" and not slow.is_set():
+                slow.set()
+                raise stripe.StripeError("samtidigt", 409)
+            return real(x, method, path, *a, **k)
+        self.assertEqual(self.buy(browser=shop.vault.sha(self.ME), name="Åsa", city="Umeå", email="kund@example.test")[0], "ok")
+        with mock.patch.object(stripe, "_call", call):
+            r = self.press()
+        self.assertEqual((r.code, r.to), (303, list(self.fake.pages.values())[-1]["url"]))
+        self.assertEqual(len(self.x.store.query("ORDER")), 1)
+
+    def test_double_click_at_the_same_moment(self):
+        for n in (1, 2):
+            with self.subTest(stock=n):
+                self.fake.clear()
+                for w in self.waiting():
+                    orders.release(self.x, w)
+                if n == 1:
+                    self.live()
+                self.stock(n)
+                got = self.many(2, self.press)
+                self.assertEqual([r.code for r in got], [303, 303])
+                self.assertEqual(got[0].to, got[1].to)
+                self.assertEqual((len(self.waiting()), self.product()["stock"]), (1, n - 1))
+
+    def test_double_click_without_stripe(self):
+        first = self.press()
+        self.assertEqual((first.code, self.press().to), (303, first.to))
+        self.assertEqual(len(self.x.store.query("ORDER")), 1)
+        self.time = 61_000
+        self.assertNotEqual(self.press().to, first.to)  # a new try, not a double click
+
+    def test_cancelled_after_payment(self):
+        self.live()
+        o = self.paid()
+        orders.set_status(self.x, o["id"], CANCELLED)
+        page = shop.shop_get(self.ctx(), "/tack", Query(f"o={o['ref']}&t={o['token']}")).html
+        self.assertIn("Beställningen är avbruten", page)
+        for wrong in ("är reserverad åt dig", "Inga pengar har dragits"):
+            self.assertNotIn(wrong, page)
+
+    def test_the_way_back_after_a_cancelled_purchase(self):
+        self.live()
+        self.press()
+        o = self.waiting()[0]
+        page = shop.shop_get(self.ctx(), "/kassa-avbruten", Query(f"o={o['ref']}&t={o['token']}")).html
+        self.assertIn(f'href="/produkt/{self.p["slug"]}"', page)
+
+    # ---------- an order that gets stuck ----------
+    def test_abandon_without_a_saved_page(self):
+        self.live()
+        _, o = self.buy()
+        self.assertEqual(stripe.abandon(self.ctx(), o)["status"], CANCELLED)
+        self.assertEqual((self.product()["stock"], self.fake.idem["order-" + o["ref"]]["status"]), (1, "expired"))
+
+    def stuck(self):
+        _, o = self.buy(self.code()()["code"])
+        stripe.pay_page(self.ctx(), o)
+        self.fake.revoked = {LIVE}
+        return lambda: orders.by_ref(self.x, o["ref"])
+
+    def test_staff_decide_when_the_key_is_dead(self):
+        self.live()
+        o = self.stuck()
+        for self.time in (0, (1860 + 3500) * 1000):  # too early
+            with self.assertRaisesRegex(stripe.StripeError, "känner inte igen"):
+                stripe.resolve(self.ctx(), o(), False)
+        self.time = (1860 + 3700) * 1000
+        with self.assertRaisesRegex(stripe.StripeError, "Avsluta den under Beställningar"):
+            stripe.disconnect(self.ctx())
+        for bad in ((500, {}), (429, {}), (0, {})):  # may work again later
+            self.fake.fail = {"GET": bad}
+            self.assertRaises(stripe.StripeError, stripe.resolve, self.ctx(), o(), False)
+        self.assertEqual((o()["status"], self.product()["stock"]), (WAITING, 0))
+        self.fake.fail, now = {}, o()
+
+        def end():
+            try:
+                return stripe.resolve(self.ctx(), now, False)["status"]
+            except Bad as e:
+                return e.http
+        self.assertEqual(set(self.many(4, end)), {CANCELLED})
+        self.assertEqual((self.product()["stock"], self.buyers(), orders.pending(self.x)), (1, 0, []))
+        with self.assertRaises(Bad) as e:
+            stripe.resolve(self.ctx(), o(), True)
+        self.assertEqual(e.exception.http, 409)
+        self.fake.pages.clear()
+        stripe.connect(self.ctx(), LIVE2)  # any account, now that nobody waits
+        self.assertEqual(self.setting()["last4"], LIVE2[-4:])
+
+    def test_staff_say_it_is_paid(self):
+        self.live()
+        o = self.stuck()
+        self.time = (1860 + 3700) * 1000
+        r = stripe.resolve(self.ctx(), o(), True)
+        self.assertEqual((r["status"], r["paid"], self.product()["stock"], self.buyers()), ("Ny", 1, 0, 1))
+
+    def test_stripes_own_word_wins(self):
+        self.live()
+        o = self.stuck()
+        self.time, self.fake.revoked = (1860 + 3700) * 1000, set()
+        self.pay()
+        with self.assertRaises(Bad) as e:
+            stripe.resolve(self.ctx(), o(), False)
+        self.assertEqual((e.exception.http, o()["paid"], self.product()["stock"]), (409, 1, 0))
+
+    def test_a_key_that_is_gone_does_not_stop_a_new_one(self):
+        self.live()
+        _, o = self.buy()
+        stripe.pay_page(self.ctx(), o)
+        self.time, real, dead = 1_861_000, self.x.vault.open, self.setting()["key"]
+
+        def lost(code):
+            def read(sealed):
+                if sealed == dead:
+                    raise ClientError({"Error": {"Code": code}}, "GetParameter")
+                return real(sealed)
+            return mock.patch.object(self.x.vault, "open", read)
+        with lost("ThrottlingException"), self.assertRaisesRegex(stripe.StripeError, "svarar inte"):
+            stripe.connect(self.ctx(), LIVE2)
+        with lost("ParameterNotFound"):
+            stripe.connect(self.ctx(), LIVE2)
+        self.assertEqual(self.setting()["last4"], LIVE2[-4:])
+
     def test_nobody_pays_while_connecting(self):
         self.live()
         got, seen = [], []
@@ -655,6 +898,17 @@ class Money(unittest.TestCase):
         for bad in ("Besvarad", None, ["Ny"], WAITING):
             with self.assertRaisesRegex(Bad, "Ogiltig status"):
                 orders.set_status(self.x, o["id"], bad)
+
+    def test_an_old_screen_cannot_undo_a_cancellation(self):
+        self.live()
+        o = self.paid()
+        orders.set_status(self.x, o["id"], CANCELLED, "Ny")
+        with self.assertRaisesRegex(Bad, "Någon annan har ändrat") as e:
+            orders.set_status(self.x, o["id"], "Klar att hämta", "Ny")
+        self.assertEqual((e.exception.http, self.product()["stock"], orders.by_id(self.x, o["id"])["status"]), (409, 1, CANCELLED))
+        orders.set_status(self.x, o["id"], CANCELLED, "Ny")  # two people press the same button
+        orders.set_status(self.x, o["id"], "Ny", CANCELLED)
+        self.assertEqual(self.product()["stock"], 0)
 
     def test_remove(self):
         self.live()

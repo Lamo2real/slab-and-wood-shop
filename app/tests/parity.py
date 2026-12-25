@@ -162,9 +162,10 @@ def mask(t):
         return "<now>" if -5 < d < 900 else m[0]             # another time than now is a real difference and stays visible
     def ticket(m): return f"<now+{round((int(m[1]) / 1000 - now) / 60)}min>.<mac>"
     def expires(m): return f"expires_at=<now+{round((int(m[1]) - now) / 60)}min>"
-    for a, b in ((r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", iso), (r"(?<!\d)(\d{13})\.[\w-]{43}(?![\w-])", ticket), (r"expires_at=(\d{10})(?!\d)", expires),
+    def closes(m): return '"expires":<half an hour after the order>' if -900 < int(m[1]) - now <= 1860 else m[0]
+    for a, b in ((r'"expires":(\d{10})(?!\d)', closes), (r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", iso), (r"(?<!\d)(\d{13})\.[\w-]{43}(?![\w-])", ticket), (r"expires_at=(\d{10})(?!\d)", expires),
                  (r"NS-[0-9A-F]{8}(?![0-9A-Za-z])", "<ref>"), (r"HEJ-[A-HJ-NP-Z2-9]{8}(?![0-9A-Za-z])", "<code>"),
-                 (r"(sid=|/losenord/|/start/)[\w-]{43}(?![\w-])", r"\1<token>"), (r"(?<![0-9a-f])(?:[0-9a-f]{36}|[0-9a-f]{24})(?![0-9a-f])", "<hex>")):
+                 (r"(sid=|/losenord/|/start/)[\w-]{43}(?![\w-])", r"\1<token>"), (r"kop=[\w-]{32}(?![\w-])", "kop=<token>"), (r"(?<![0-9a-f])(?:[0-9a-f]{36}|[0-9a-f]{24})(?![0-9a-f])", "<hex>")):
         t = re.sub(a, b, t, flags=re.ASCII)
     return t
 
@@ -371,6 +372,12 @@ def money(r):
     r.api("orders"); r.do(lambda s: setattr(s.stripe, "fail", 400)); buy(r, "soffbord-turkisk-valnot", 25000, note="Stripe refuses")
     r.do(lambda s: setattr(s.stripe, "fail", 1)); r.get(lambda s: s.v["cancel"], note="Stripe unreadable"); r.do(lambda s: setattr(s.stripe, "fail", 0)); r.api("orders"); r.api("products")
     r.get(lambda s: s.v["cancel"], note="makes the page"); r.get(lambda s: s.v["cancel"], note="closes it"); r.api("orders"); r.api("products")
+    # The customer goes back or presses twice: the cookie kop leads to their own order only
+    me = {"cookie": "kop=" + "k" * 32}; F = {"pris": 10000, "butik": "Stockholm", "namn": "Test Kund", "telefon": "070", "ort": "Lund", "epost": "kop@example.test"}
+    K, press = "/kassa/bookmatch-ek", lambda note, **x: r.post("/kassa/bookmatch-ek", {**F, **x}, note=note, **me)
+    edit(r, "bookmatch-ek", stock=1); r.get(K, note="new kop"); press("first"); r.get(K, note="back", **me); r.get("/produkt/bookmatch-ek", note="own", **me); r.get(K, note="somebody else")
+    press("the same page"); press("other details", namn="Annan"); press("shows a code", kod="NEJ", anvand=1); press("wrong code", kod="NEJ"); r.do(paid); press("already paid"); press("old form"); r.get(K, note="bought", **me); order(r, "PUT", {"status": "Avbruten", "was": "Ny"}); order(r, "PUT", {"status": "Klar att hämta", "was": "Ny"}, note="old screen"); success(r, "cancelled by the shop")
+    r.do(lambda s: setattr(s.stripe, "fail", 500)); press("Stripe down"); press("Stripe still down"); r.do(lambda s: setattr(s.stripe, "fail", 0)); press("Stripe up"); r.api("orders"); order(r, "PUT", {"resolve": "paid", "password": PASS}, note="too early to choose"); order(r, "PUT", {"status": "Avbruten"}, note="ended by staff"); r.api("products"); edit(r, "bookmatch-ek", stock=2)
     # Questions
     Q = {"namn": "A", "epost": "a@example.test", "meddelande": "Hej <b>\r\nåäö 😀", "produkt": "2"}
     for x in ({"webb": "spam"}, {"epost": "x"}, {"namn": ""}, {"meddelande": " "}, {}, {"produkt": "99"}): r.post("/fraga", Q | x, note=str(x))
@@ -461,6 +468,7 @@ def the_end(r):                                              # deletes last: Nod
     for i in range(12): r.api(lambda s: f"orders/{s.v['ids'][i]}", "PUT", {"status": "Hämtad"}, note="finish"); r.api(lambda s: f"orders/{s.v['ids'][i]}", "DELETE", note="delete"); r.api(lambda s: f"orders/{s.v['ids'][i]}", "DELETE", note="gone")
     success(r, "deleted order"); r.api("orders"); r.api("stats", note="after deletes"); r.api("stats/3m", note="after deletes"); r.api("products/3", "DELETE"); r.api("posts/1", "DELETE"); r.api("woods"); r.api("sales"); r.api("stats", note="deleted product"); r.get("/produkt/bookmatch-europeisk-valnot", note="deleted")
     # Sold between page and payment: the last order, because Python uses up an order number here
+    F = {"pris": 10000, "butik": "Stockholm", "namn": "Test Kund", "telefon": "070", "ort": "Lund", "epost": "kop@example.test"}; edit(r, "bookmatch-ek", stock=1); r.post("/kassa/bookmatch-ek", F, note="holds the last one", cookie="kop=" + "k" * 32); r.post("/kassa/bookmatch-ek", F, note="somebody else", cookie="kop=" + "x" * 32); order(r, "PUT", {"status": "Avbruten"}, note="ended by staff"); order(r, "DELETE")
     edit(r, "trissa-i-alm", stock=0, soon=0); buy(r, "trissa-i-alm", 4000, note="too late"); r.api("orders")
     # Nothing left to sell, closing, disconnecting
     left = lambda s: next(p for p in s.api("products") if p["stock"] and p["buy_online"] and p["published"])

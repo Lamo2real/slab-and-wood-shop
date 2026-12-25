@@ -79,7 +79,7 @@ class Case(unittest.TestCase):
     def log(self, *a): self.calls.append(a)
     def called(self, name): return [c for c in self.calls if c[0] == name]
 
-    def quote(self, x, p, code, email=None):
+    def quote(self, x, p, code, email=None, own=None):
         code, total = js.trim(code or "").upper(), shop.sale.cost(x, p)["price"]
         if not code:
             return {"total": total, "off": 0, "code": ""}

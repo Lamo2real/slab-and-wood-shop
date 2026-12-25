@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mailReady, sendMail } from './mail.js';
-import { status, connect, disconnect, StripeError, put, SHOP_URL, ticket, sweep, ADMIN_URL, LOCAL } from './stripe.js';
+import { status, connect, disconnect, StripeError, put, SHOP_URL, ticket, sweep, ADMIN_URL, LOCAL, abandon, byHand, resolve } from './stripe.js';
 import { Bad, str, int, pics, mailOk } from './check.js';
 import { manage, pump } from './market.js';
 import { valid, report } from './stats.js';
@@ -109,11 +109,18 @@ async function route(req, path, b, secure) {
     if (m === 'DELETE') { if (id === me.id) throw new Bad('Du kan inte ta bort ditt eget konto'); run('DELETE FROM users WHERE id=?', id); return {}; }
   }
   if (t === 'orders') {
-    if (m === 'GET') { await sweep().catch(() => {}); return { body: all('SELECT id,ref,kind,created,product_name,amount,store,pay,name,phone,city,email,message,status,test,paid,rea,discount,discount_code FROM orders WHERE hidden=0 ORDER BY id DESC LIMIT 500') }; }
+    if (m === 'GET') { await sweep().catch(() => {}); return { body: all('SELECT id,ref,kind,created,product_name,amount,store,pay,name,phone,city,email,message,expires,status,test,paid,rea,discount,discount_code FROM orders WHERE hidden=0 ORDER BY id DESC LIMIT 500') }; }
     const o = get('SELECT * FROM orders WHERE id=? AND hidden=0', id); if (!o) throw new Bad('Finns inte längre', 404);
+    if (o.status === 'Väntar på betalning' && m === 'PUT' && (b.status === 'Avbruten' || 'resolve' in b)) { // Stripe decides; staff only when Stripe has no answer left to give
+      if ('resolve' in b) { if (!['paid', 'unpaid'].includes(b.resolve)) throw new Bad('Ogiltig status'); checkPw(me, b.password); return { body: { status: (await resolve(o, b.resolve === 'paid')).status } }; }
+      let now; try { now = await abandon(o); } catch (e) { if (!byHand(o, e)) throw e; return { body: { status: o.status, ask: true } }; }
+      if (!now || now.status === o.status) throw new StripeError('Stripe svarar inte just nu. Försök igen om en stund.');
+      return { body: { status: now.status } };
+    }
     if (o.status === 'Väntar på betalning') throw new Bad('Kunden betalar just nu. Vänta tills betalningen är klar.');
     if (m === 'PUT') tx(() => {
       const S = o.kind === 'order' ? ['Ny', 'Klar att hämta', 'Hämtad', 'Avbruten'] : ['Ny', 'Besvarad']; if (!S.includes(b.status)) throw new Bad('Ogiltig status');
+      if (b.was != null && ![b.was, b.status].includes(o.status)) throw new Bad('Någon annan har ändrat detta. Ladda om och försök igen.', 409);
       if (o.kind === 'order' && !o.test && (o.status === 'Avbruten') !== (b.status === 'Avbruten')) { // cancelling returns the item to stock, undoing takes it back
         const back = b.status === 'Avbruten', r = run(`UPDATE products SET stock=stock${back ? '+1' : '-1'},version=version+1 WHERE id=?${back ? '' : ' AND stock>0'}`, o.product_id ?? -1);
         if (!back && !r.changes) throw new Bad('Produkten finns inte längre i lager');
@@ -122,7 +129,7 @@ async function route(req, path, b, secure) {
       run('UPDATE orders SET status=? WHERE id=?', b.status, id);
     });
     if (m === 'DELETE') { if (o.kind === 'order' && !['Hämtad', 'Avbruten'].includes(o.status)) throw new Bad('Avsluta eller avbryt beställningen först'); 
-      if (o.kind === 'order' && o.paid && !o.test) run("UPDATE orders SET name='',phone='',email='',message='',token='',session='',hidden=1,city=CASE WHEN city GLOB '*[0-9,]*' THEN '' ELSE city END WHERE id=?", id); // the sale stays in the statistics, the customer does not
+      if (o.kind === 'order' && o.paid && !o.test) run("UPDATE orders SET name='',phone='',email='',message='',token='',session='',browser='',hidden=1,city=CASE WHEN city GLOB '*[0-9,]*' THEN '' ELSE city END WHERE id=?", id); // the sale stays in the statistics, the customer does not
       else run('DELETE FROM orders WHERE id=?', id);
     }
     return {};

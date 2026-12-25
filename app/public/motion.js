@@ -15,6 +15,12 @@ addEventListener('dragstart', e => { if (e.target.closest?.('a,img')) e.preventD
   el.forEach(e => { e.style.setProperty('--d', (e.parentElement ? [...e.parentElement.children].indexOf(e) % 4 : 0) * 70 + 'ms'); if (!e.matches('.twig')) e.classList.add('rv'); io.observe(e); });
   document.querySelectorAll('.twig').forEach(e => { if (!el.includes(e)) e.classList.add('in'); });
 })();
+// A second press on "Betala" while the first one is on its way does nothing. Coming back makes the button work again.
+(() => {
+  const f = document.querySelector('.kassa form'); if (!f) return; const b = f.querySelector('.btn.xl'), again = () => { delete f.dataset.sent; b.removeAttribute('aria-busy'); };
+  f.addEventListener('submit', e => { if (f.dataset.sent) return e.preventDefault(); f.dataset.sent = '1'; b.setAttribute('aria-busy', 'true'); setTimeout(again, 20000); }); // not disabled: a pressed button that is disabled is left out of the form
+  addEventListener('pageshow', again);
+})();
 // The welcome offer: appears once the visitor has looked around, and stays away for 30 days when closed.
 (() => {
   const p = document.querySelector('.pop'); if (!p) return;

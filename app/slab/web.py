@@ -149,12 +149,17 @@ def _shop(x, req, path, q, read) -> Response:
         return _send(x, 503, shop.closed(x), Retry_After="86400")
     link = _code(q.get("kod"))
     kod = link or _code(cookie(req, r"(?:^|; )kod=([\w-]+)"))
+    # Only this browser knows kop, so an unfinished order can be found again. Sent with the checkout page: a double click has it too.
+    till = path.startswith("/kassa/")
+    kop = cookie(req, r"(?:^|; )kop=([\w-]{32})(?![\w-])") or (secrets.token_urlsafe(24) if till else "")
     if read:
-        r: Page = shop.shop_get(x, path, q, kod)
+        r: Page = shop.shop_get(x, path, q, kod, kop)
     else:
-        r = shop.shop_post(x, path, Query(_body(req, FORM).decode("utf-8", "replace")))
+        r = shop.shop_post(x, path, Query(_body(req, FORM).decode("utf-8", "replace")), kop)
     keep = _code(r.kod) or link
     cookies = [f"kod={keep}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000{end}"] if keep else []
+    if till:
+        cookies.append(f"kop={kop}; HttpOnly; SameSite=Lax; Path=/; Max-Age=7200{end}")
     if r.to:
         return _send(x, r.code, cookies=cookies, Location=r.to)
     html = shop.dress(x, path, r.html, _code(r.kod) or kod) if r.html else ""
