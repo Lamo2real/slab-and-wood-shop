@@ -57,7 +57,8 @@ async function choose(token) {
 async function outer() {
   const [, k, t] = location.hash.split('/'); if (k === 'losenord') return choose(t);
   let s; try { s = await api('start'); } catch (x) { return gate('Ingen kontakt', x.message, null, 'Försök igen', outer); }
-  if (s.setup) return s.needLink && k !== 'start' ? gate('Välkommen', 'Appen är inte klar att använda än. Öppna startlänken du har fått för att skapa det första kontot.', null, null, null) : setup(t);
+  if (s.setup && s.needLink && k !== 'start') { gate('Välkommen', 'Appen är inte klar att använda än. Öppna startlänken du har fått för att skapa det första kontot.', null, null, null, getApp()); return nudge(); }
+  if (s.setup) return setup(t);
   return k === 'glomt' ? forgot() : login();
 }
 function showLink(name, r) {
