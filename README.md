@@ -30,6 +30,10 @@ Edit `app/theme.css` or `app/make_views.py`, then run `python3 app/make_views.py
 
 `app/stats.js` calculates and `app/admin/stats.js` shows. Only real, paid orders that are not cancelled count. The page opens on the current month.
 
+## AWS
+
+Every change goes: branch, pull request, tests, merge. `main` only accepts pull requests that pass. GitHub signs in to AWS with short-lived tokens, so no AWS keys are stored. `infra/bootstrap` was run once to allow that.
+
 ## Private data
 
 This repository is public. `scripts/secrets.sh` runs on every pull request and stops keys and private files. On AWS, secrets belong in Systems Manager Parameter Store, never in the code.
