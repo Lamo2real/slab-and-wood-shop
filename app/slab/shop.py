@@ -393,9 +393,10 @@ def thanks(x, o) -> Page:
 
 def closed(x) -> str:
     visit = re.sub(r'<a class="u b" href="/kontakt">.*?</a>', '<a class="u b" href="tel:0707818046">Ring och boka →</a>', stores(x), count=1)
+    special = special_hours(x, None).replace("padding-bottom:88px", "padding-bottom:0", 1)  # the section below brings its own space
     body = (f'<main><section class="h2o"><div class="tx"><h1 class="d">Webbshoppen är stängd just nu</h1><p class="lead">Vi öppnar igen snart. Under tiden är du varmt välkommen till våra butiker.</p>'
             f'<a class="btn xl" href="tel:0707818046">{icon("leaf")}Ring oss</a><p class="mut">070-781 80 46</p></div><div class="ph"><img src="/img/hero.jpg" alt="Runt matbord i massivt trä"></div></section>'
-            f'<section class="sec" style="padding-bottom:var(--sec)"><div class="head"><h2 class="d">Besök oss</h2></div>{visit}</section></main>')
+            f'{special}<section class="sec" style="padding-bottom:var(--sec)"><div class="head"><h2 class="d">Besök oss</h2></div>{visit}</section></main>')
     return V["kassa"].replace("{{BACK}}", "", 1).replace("<title>Kassa", "<title>Stängt just nu", 1).replace("{{BODY}}", body, 1)
 
 

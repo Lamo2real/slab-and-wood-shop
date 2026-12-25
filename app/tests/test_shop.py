@@ -225,6 +225,15 @@ class Pages(Case):
         self.assertIn('id="avvikande"', self.get("/butiker").html)
         self.assertNotIn("#avvikande", shop.closed(self.x))  # that link would only lead back to the closed page
 
+    def test_closed_page_tells_the_unusual_hours_above_the_ordinary(self):
+        self.assertNotIn('id="avvikande"', shop.closed(self.x))
+        self.x.t["SETTING"][0].update(special_title="Jul & nyår", special_rows="Alla butiker: Stängt 23/12–9/1")
+        html = shop.closed(self.x)
+        row = '<li><span>Alla butiker</span><b class="b">Stängt 23/12–9/1</b></li>'
+        self.assertIn('<h2 class="d">Jul &#38; nyår</h2>', html)
+        self.assertIn(row, html)
+        self.assertLess(html.index(row), html.index("Besök oss"))
+
     def test_typed_price_stays_whole(self):
         self.x.t["PRODUCT"] = [product(price=None, buy_online=0, price_text="2 500–4 500 kr st")]
         self.assertIn('<p class="price">2&nbsp;500–4&nbsp;500&nbsp;kr st</p>', self.get("/produkt/p1").html)
