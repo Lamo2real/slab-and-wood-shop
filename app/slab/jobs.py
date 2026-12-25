@@ -1,0 +1,106 @@
+"""The worker: direct mails, forgotten payments and the mail queue. Runs every minute and right after a sign-up."""
+import time
+
+from slab import admin, mail, market, sale, seed, stripe
+from slab.conf import log
+from slab.store import delete, key, update
+
+MINUTE = 60_000
+
+
+def run(x, event: dict) -> dict:
+    name = event.get("job")
+    if name == "tick":
+        return tick(x)
+    if name == "kick":
+        return kick(x)
+    if name == "init":
+        done = seed.init(x, bool(event.get("new_link")))
+        _step(x, "prices", lambda: sale.fresh(x))       # the price history starts with the shop
+        return done
+    if name == "lockdown":
+        return lockdown(x)
+    raise ValueError("unknown job")
+
+
+def _step(x, name: str, fn) -> bool:
+    """One broken part must not stop the others."""
+    x.forget()
+    try:
+        fn()
+        return True
+    except Exception as e:
+        log("ERROR", "step_failed", step=name, error=type(e).__name__)
+        return False
+
+
+def tick(x) -> dict:
+    start = time.monotonic()
+    _step(x, "prices", lambda: sale.fresh(x))
+    # Payments must get their turn even when the mail server is slow, so the mails stop in time.
+    _step(x, "mails", lambda: send_mails(x, start + 20))
+    ok = _step(x, "sweep", lambda: stripe.sweep(x, 20))
+    _step(x, "pump", lambda: market.pump(x, start + 50))
+    if ok:
+        log("INFO", "tick_ok")
+    return {"ok": ok}
+
+
+def kick(x) -> dict:
+    start = time.monotonic()
+    ok = _step(x, "mails", lambda: send_mails(x, start + 50))
+    ok &= _step(x, "pump", lambda: market.pump(x, start + 50))
+    return {"ok": ok}
+
+
+def send_mails(x, until: float) -> None:
+    """The mails that somebody is waiting for: confirm, code and forgotten password."""
+    for j in x.store.query("JOB"):
+        sk, now = j["id"], x.now()
+        if j["state"] == "sending":
+            # Left by a run that stopped halfway. The mail may have gone, so it is not sent again.
+            if (j.get("claimed") or 0) < now - 10 * MINUTE:
+                x.store.write(delete("JOB", sk, "#state = :sending", sending="sending"))
+            continue
+        if j["next"] > now:
+            continue
+        if not mail.ready(x) and not x.cfg.local:
+            if x.store.write(delete("JOB", sk, "#state = :new", new="new")):
+                log("ERROR", "mail_not_configured", kind=j["kind"])
+            continue
+        if time.monotonic() >= until or x.left() <= market.RESERVE:
+            return
+        if not x.store.write(update("JOB", sk, "SET #state = :sending, #claimed = :now", "#state = :new",
+                                    sending="sending", now=now, new="new")):
+            continue        # another run took it
+        x.forget()
+        _send(x, j)
+
+
+def _send(x, j: dict) -> None:
+    sk, again = j["id"], False
+    try:
+        admin.forgot_mail(x, j["email"]) if j["kind"] == "forgot" else market.send_job(x, j)
+    except mail.MailError as e:
+        again = not e.maybe_sent        # no answer at the end: it may have arrived, so never twice
+        log("INFO", "mail_failed" if again else "mail_unknown", kind=j["kind"], error=str(e))
+    except Exception as e:              # nothing was sent: the send function itself only raises MailError
+        again = True
+        log("ERROR", "mail_failed", kind=j["kind"], error=type(e).__name__)
+    if again and j["tries"] + 1 < 3:
+        x.store.write(update("JOB", sk, "SET #state = :new, #tries = :tries, #next = :next", new="new",
+                             tries=j["tries"] + 1, next=x.now() + MINUTE))
+        return
+    if again:
+        log("ERROR", "mail_given_up", kind=j["kind"])
+    x.store.write(delete("JOB", sk))
+
+
+def lockdown(x) -> dict:
+    """After a restore: every session and every password link stops working."""
+    users = x.store.query("USER")
+    for u in users:
+        x.store.write(update("USER", key(u["id"]), "SET #epoch = #epoch + :one, #link_sha = :none",
+                             one=1, none=""))
+    x.forget()
+    return {"users": len(users)}

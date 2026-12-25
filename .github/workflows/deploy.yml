@@ -1,0 +1,90 @@
+name: Deploy
+# Every merge to main is tested and then put on AWS. Can also be started by hand, for example after a setting has changed.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+# One at a time and never stopped halfway: that could leave AWS half changed. If several wait, only the newest runs.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+jobs:
+  test:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/test.yml
+
+  deploy:
+    needs: test # the same commit
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55 # the sign-in lasts one hour
+    environment: production # only main may use it, and only it may take the AWS role
+    permissions:
+      contents: read
+      id-token: write # to sign in to AWS without stored keys
+    defaults:
+      run:
+        shell: bash # stops when any part of a pipe fails
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.15.8
+          terraform_wrapper: false
+      - name: Build the package
+        run: |
+          python tools/build_zip.py
+          pip install --quiet --disable-pip-version-check boto3==1.45.8 awscrt==0.38.3
+
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-duration-seconds: 3600
+          aws-region: eu-north-1
+          allowed-account-ids: "552687213402"
+
+      # The log is public, so it only shows what is changed and any errors, never values or the API's address.
+      - name: Change AWS
+        env:
+          STATE_BUCKET: ${{ vars.STATE_BUCKET }}
+          TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
+          TF_IN_AUTOMATION: "1"
+          SHOW: |
+            if .type == "planned_change" then "plan  \(.change.action)  \(.change.resource.addr)"
+            elif .type == "apply_complete" then "done  \(.hook.action)  \(.hook.resource.addr)"
+            elif .type == "apply_errored" then "FAIL  \(.hook.action)  \(.hook.resource.addr)"
+            elif .type == "change_summary" then ."@message"
+            elif .type == "diagnostic" then "\(.diagnostic.severity)  \(.diagnostic.address // "")  \(.diagnostic.summary)\n\(.diagnostic.detail // "")"
+            else empty end
+        run: |
+          if [ -z "$TF_VAR_alert_email" ]; then echo "::warning::The secret ALERT_EMAIL is missing, so nobody gets the alarms."; fi
+          show() { jq -r "$SHOW" | sed -E 's/[a-z0-9]+\.execute-api/***.execute-api/g; s#apis/[a-z0-9]+#apis/***#g'; }
+          cd infra
+          terraform init -input=false -lockfile=readonly -backend-config="bucket=$STATE_BUCKET"
+          terraform plan -json -input=false -lock-timeout=5m -out="$RUNNER_TEMP/plan" | show
+          terraform show -json "$RUNNER_TEMP/plan" | jq -r '"SEARCH_VISIBLE=\(.variables.search_visible.value)"' >> "$GITHUB_ENV"
+          terraform apply -json -input=false -lock-timeout=5m "$RUNNER_TEMP/plan" | show
+          rm "$RUNNER_TEMP/plan"
+          terraform output -json > "$RUNNER_TEMP/out.json"
+
+      - name: Give CloudFront its key
+        run: python tools/origin_key.py "$(jq -r .kvs_arn.value "$RUNNER_TEMP/out.json")"
+
+      - name: Fill an empty database
+        run: |
+          error=$(aws lambda invoke --function-name "$(jq -r .worker_name.value "$RUNNER_TEMP/out.json")" \
+            --payload '{"job":"init"}' --cli-binary-format raw-in-base64-out --cli-read-timeout 100 \
+            --query FunctionError --output text "$RUNNER_TEMP/init.json")
+          if [ "$error" != None ]; then echo "The worker failed: $(jq -r .errorType "$RUNNER_TEMP/init.json")"; exit 1; fi
+          jq -c '{seeded, setup}' "$RUNNER_TEMP/init.json"
+
+      - name: Check the live site
+        run: python tools/smoke.py "$RUNNER_TEMP/out.json"

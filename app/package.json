@@ -3,5 +3,9 @@
  "private": true,
  "type": "module",
  "engines": { "node": ">=24" },
- "scripts": { "start": "node server.js", "test": "node --test app.test.js" }
+ "scripts": {
+  "start": "PATH=\"$PWD/.venv/bin:$PATH\"; exec \"${PYTHON:-python3}\" -m dev.server",
+  "demo": "PATH=\"$PWD/.venv/bin:$PATH\"; exec \"${PYTHON:-python3}\" -m dev.demo",
+  "test": "PATH=\"$PWD/.venv/bin:$PATH\"; \"${PYTHON:-python3}\" -m unittest discover tests && node --test app.test.js"
+ }
 }
