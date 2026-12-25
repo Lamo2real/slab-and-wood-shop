@@ -6,6 +6,7 @@ import { mailReady, sendMail } from './mail.js';
 import { status, connect, disconnect, StripeError, put, SHOP_URL, ticket, sweep, ADMIN_URL, LOCAL } from './stripe.js';
 import { Bad, str, int, pics, mailOk } from './check.js';
 import { manage, pump } from './market.js';
+import { fresh as freshPrices, offer, track, manageSales } from './sale.js';
 import { all, get, run, tx, insert, hash, verify, sha, DATA } from './db.js';
 
 const DAY = 864e5, tries = new Map(), DUMMY = hash('x');
@@ -96,7 +97,7 @@ async function route(req, path, b, secure) {
     return { body: status() };
   }
   if (path === 'preview' && m === 'POST') return { body: { url: `${SHOP_URL}/forhandsvisa?t=${ticket('link', 3e5)}` } };
-  const [t, idS] = path.split('/'), id = Number(idS);
+  const [t, idS] = path.split('/'), id = Number(idS); freshPrices();
   if (t === 'users') {
     if (m === 'GET') return { body: all('SELECT id,username,email FROM users ORDER BY username') };
     if (m === 'POST') { // no password is chosen for someone else: they get a link and choose their own
@@ -107,7 +108,7 @@ async function route(req, path, b, secure) {
     if (m === 'DELETE') { if (id === me.id) throw new Bad('Du kan inte ta bort ditt eget konto'); run('DELETE FROM users WHERE id=?', id); return {}; }
   }
   if (t === 'orders') {
-    if (m === 'GET') { await sweep().catch(() => {}); return { body: all('SELECT id,ref,kind,created,product_name,amount,store,pay,name,phone,email,message,status,test,paid,discount,discount_code FROM orders ORDER BY id DESC LIMIT 500') }; }
+    if (m === 'GET') { await sweep().catch(() => {}); return { body: all('SELECT id,ref,kind,created,product_name,amount,store,pay,name,phone,email,message,status,test,paid,rea,discount,discount_code FROM orders ORDER BY id DESC LIMIT 500') }; }
     const o = get('SELECT * FROM orders WHERE id=?', id); if (!o) throw new Bad('Finns inte längre', 404);
     if (o.status === 'Väntar på betalning') throw new Bad('Kunden betalar just nu. Vänta tills betalningen är klar.');
     if (m === 'PUT') tx(() => {
@@ -122,20 +123,22 @@ async function route(req, path, b, secure) {
     if (m === 'DELETE') { if (o.kind === 'order' && !['Hämtad', 'Avbruten'].includes(o.status)) throw new Bad('Avsluta eller avbryt beställningen först'); run('DELETE FROM orders WHERE id=?', id); }
     return {};
   }
+  if (t === 'sales') return { body: manageSales(m, id, b) };
   const extra = await manage(m, path.split('/'), b, me); if (extra) return extra;
   if (!Object.hasOwn(T, t)) throw new Bad('Finns inte', 404);
-  if (m === 'GET') return { body: all(`SELECT * FROM ${t} ORDER BY ${t === 'products' ? 'sort,id' : t === 'posts' ? 'date DESC,id DESC' : 'id'}`).map(out) };
+  if (m === 'GET') return { body: all(`SELECT * FROM ${t} ORDER BY ${t === 'products' ? 'sort,id' : t === 'posts' ? 'date DESC,id DESC' : 'id'}`).map(out).map(r => { if (t !== 'products') return r; const now = offer(r); return { ...r, now: now.id ? now : null }; }) };
   if (m === 'POST') {
     if (t === 'stores') throw new Bad('Nya butiker läggs till av utvecklaren');
     const r = T[t](b);
     if (t === 'products') { const base = slugify(r.name); r.slug = base; for (let i = 2; get('SELECT 1 FROM products WHERE slug=?', r.slug); i++) r.slug = base + '-' + i; }
-    return { body: out(get(`SELECT * FROM ${t} WHERE id=?`, insert(t, r))) };
+    const made = insert(t, r); if (t === 'products') track();
+    return { body: out(get(`SELECT * FROM ${t} WHERE id=?`, made)) };
   }
   if (!get(`SELECT 1 FROM ${t} WHERE id=?`, id)) throw new Bad('Finns inte längre', 404);
   if (m === 'PUT') {
     const r = T[t](b), k = Object.keys(r);
     if (!run(`UPDATE ${t} SET ${k.map(x => x + '=?').join(',')},version=version+1 WHERE id=? AND version=?`, ...Object.values(r), id, Number(b.version) || 0).changes) throw new Bad('Någon annan har ändrat detta. Ladda om och försök igen.', 409);
-    if (t === 'products') pump();
+    if (t === 'products') { track(); pump(); }
     return { body: out(get(`SELECT * FROM ${t} WHERE id=?`, id)) };
   }
   if (m === 'DELETE' && t !== 'stores') { run(`DELETE FROM ${t} WHERE id=?`, id); return {}; }

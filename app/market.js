@@ -5,8 +5,8 @@ import { Bad, str, int, pics, mailOk } from './check.js';
 import { LOCAL, SHOP_URL, put, sign, checkSign } from './stripe.js';
 import { mailReady, sendMail } from './mail.js';
 import { render, worth, svDate } from './email.js';
+import { today, day, cost, offer } from './sale.js';
 
-export const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' });
 const now = () => new Date().toISOString(), DAY = 864e5, kr = n => n.toLocaleString('sv-SE').replace(/\s/g, '\u00a0') + '\u00a0kr';
 const DEF = { welcome_on: '1', welcome_kind: 'percent', welcome_value: '10', mail_daily: '400' };
 const S = k => get('SELECT val FROM settings WHERE key=?', k)?.val ?? DEF[k];
@@ -15,18 +15,17 @@ export const off = d => d.kind === 'percent' ? `${d.value} %` : `${d.value} kr`;
 
 // ---------- discounts ----------
 export function quote(p, code, email) {
-  code = String(code || '').trim().toUpperCase().slice(0, 30); const none = { total: p.price, off: 0, code }; if (!code) return none;
+  code = String(code || '').trim().toUpperCase().slice(0, 30); const { price } = cost(p), none = { total: price, off: 0, code }; if (!code) return none;
   const d = get('SELECT * FROM discounts WHERE code=?', code), bad = err => ({ ...none, err }), t = today();
   if (!d || !d.active) return bad('Koden finns inte. Kontrollera att den är rätt skriven.');
   if (d.starts > t) return bad(`Koden börjar gälla ${svDate(d.starts)}.`);
   if (d.ends && d.ends < t) return bad('Koden har gått ut.');
   if (d.max_uses != null && d.used >= d.max_uses) return bad('Koden är redan använd så många gånger som den gäller.');
   if (d.first_order && email && get("SELECT 1 FROM orders WHERE kind='order' AND test=0 AND status<>'Avbruten' AND lower(email)=lower(?)", email)) return bad('Koden gäller bara ditt första köp.');
-  const o = d.kind === 'percent' ? Math.floor(p.price * d.value / 100) : d.value;
-  return p.price - o < 3 ? bad(`Koden gäller köp över ${kr(d.value + 3)}.`) : { total: p.price - o, off: o, code, d };
+  const o = d.kind === 'percent' ? Math.floor(price * d.value / 100) : d.value;
+  return price - o < 3 ? bad(`Koden gäller köp över ${kr(d.value + 3)}.`) : { total: price - o, off: o, code, d };
 }
 const usable = d => d && d.active && d.starts <= today() && (!d.ends || d.ends >= today()) && (d.max_uses == null || d.used < d.max_uses);
-const day = (v, n) => { if (!/^\d{4}-\d\d-\d\d$/.test(v) || isNaN(Date.parse(v)) || new Date(v).toISOString().slice(0, 10) !== v) throw new Bad(`${n} är inget giltigt datum`); return v; };
 function discount(b, id = 0) {
   const code = str(b.code, 'Koden', 24, 1).toUpperCase().replace(/[ÅÄ]/g, 'A').replace(/Ö/g, 'O'); if (!/^[A-Z0-9-]{3,24}$/.test(code)) throw new Bad('Koden får bara ha bokstäver, siffror och bindestreck, minst 3 tecken');
   if (get('SELECT 1 FROM discounts WHERE code=? AND id<>?', code, id)) throw new Bad('Den koden finns redan');
@@ -41,7 +40,7 @@ const address = () => { const s = get('SELECT address FROM stores ORDER BY id');
 const go = (path, d) => SHOP_URL + path + (d ? `?kod=${encodeURIComponent(d.code)}` : '');
 const unsub = s => `${SHOP_URL}/avsluta?t=${sign('sluta', s.id)}`;
 const LINKS = { bordsplankor: ['/bordsplankor', 'Se plankorna'], mobler: ['/mobler', 'Se möblerna'], specialtra: ['/specialtra', 'Se specialträ'], hem: ['/', 'Till butiken'] };
-const showcase = d => all("SELECT * FROM products WHERE published=1 AND buy_online=1 AND price>0 AND stock>0 ORDER BY sort,id LIMIT 3").map(p => ({ name: p.name, size: p.size, price: kr(p.price), image: JSON.parse(p.images)[0] || '/img/hero.jpg', url: go('/produkt/' + p.slug, d) }));
+const showcase = d => all("SELECT * FROM products WHERE published=1 AND buy_online=1 AND price>0 AND stock>0 ORDER BY sort,id LIMIT 3").map(p => ({ p, c: offer(p) })).map(({ p, c }) => ({ name: p.name, size: p.size, price: kr(c.price), was: c.was && kr(c.was), image: JSON.parse(p.images)[0] || '/img/hero.jpg', url: go('/produkt/' + p.slug, d) }));
 export function letter(c, sub, base = SHOP_URL) {
   const d = c.discount_id ? get('SELECT * FROM discounts WHERE id=?', c.discount_id) : null, [p, t] = LINKS[c.link] || LINKS.bordsplankor;
   return render({ subject: c.subject, heading: c.heading, body: c.body, image: c.image, discount: d, button: { t: c.button || (d ? 'Använd rabatten' : t), url: go(p, d) }, products: c.products ? showcase(d) : [], address: address(), why: 'Du får det här för att du har anmält dig till vårt nyhetsbrev.', unsub: sub ? unsub(sub) : SHOP_URL + '/avsluta' }, base);
