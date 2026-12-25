@@ -112,6 +112,14 @@ class Check(unittest.TestCase):
             with self.subTest(v=v):
                 self.bad("N måste vara ett heltal, 0 eller mer", check.whole, v, "N")
 
+    def test_thousands_as_people_write_them(self):
+        for v in ("12.000", "12 000", "12\u00a0000", " 12.000 "):
+            self.assertEqual(check.whole(v, "N"), 12000, v)
+        self.assertEqual(check.whole("1.250.000", "N"), 1250000)
+        for v in ("12.00", "12.0", "12 00", "12.0000", "1.2.000", "0.500", "5.", ".5", "12,000", "1.5e3"):
+            with self.subTest(v=v):
+                self.bad("N måste vara ett heltal, 0 eller mer", check.whole, v, "N")
+
     def test_pics(self):
         self.assertEqual(check.pics(["/img/a.jpg", "/uploads/a-b_1.webp"]), '["/img/a.jpg","/uploads/a-b_1.webp"]')
         self.assertEqual(check.pics([]), "[]")

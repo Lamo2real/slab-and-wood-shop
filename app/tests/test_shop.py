@@ -169,6 +169,22 @@ class Pages(Case):
         self.assertIn("<p>a</p><p>b<br>c</p>", html)
         self.assertIn('<li><span>Ort</span><b class="b">10:00</b></li><li><span>Bara text</span><b class="b"></b></li>', html)
 
+    def test_price_on_request_never_shows_an_amount(self):
+        self.x.t["PRICE"] = [{"id": 1, "species": "Ek", "label": "", "dim": "", "amount": 9500, "unit": "På förfrågan"}]
+        html = self.get("/prislista").html
+        self.assertIn("<span>På förfrågan</span>", html)
+        self.assertNotIn("9&nbsp;500", html)
+
+    def test_special_hours_are_not_cut_inside_a_time(self):
+        self.x.t["SETTING"][0].update(special_title="Jul", special_rows="Julafton 24/12 10:00–13:00\nLund:10:00–12:00\nÅre 24/12: Stängt")
+        self.assertIn('<li><span>Julafton 24/12 10:00–13:00</span><b class="b"></b></li><li><span>Lund</span><b class="b">10:00–12:00</b></li>'
+                      '<li><span>Åre 24/12</span><b class="b">Stängt</b></li>', self.get("/butiker").html)
+
+    def test_descriptions_keep_their_lines(self):
+        for category, path in (("mobler", "/mobler"), ("bordsskivor", "/mobler"), ("specialtra", "/specialtra"), ("bordsplankor", "/produkt/p1")):
+            self.x.t["PRODUCT"] = [product(category=category, descr="Ett <b>\n\nTvå")]
+            self.assertIn("Ett &#60;b&#62;<br><br>Två</p>", self.get(path).html, category)
+
     def test_top_bar_buys_this_product(self):
         bar = lambda: re.search(r"<header[\s\S]*?</header>", self.get("/produkt/p1").html)[0]
         self.assertIn('href="/kassa/p1"', bar())

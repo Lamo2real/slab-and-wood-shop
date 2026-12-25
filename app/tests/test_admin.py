@@ -268,6 +268,37 @@ class Users(Case):
         self.assertEqual(self.login("bo").code, 401)
         self.link("bo", sid)  # name and address are free again
 
+    def test_capital_letters_with_dots_and_rings(self):
+        sid = self.account()
+        self.ok("reset", {"token": self.link("Åsa", sid), "password": PW})
+        for name in ("Åsa", "åsa", "ÅSA", "A\u030asa"):
+            self.assertEqual(self.login(name).code, 200, name)
+        self.no(400, "Användarnamnet är upptaget", "users", {"username": "åsa", "email": "x@example.test"}, sid=sid)
+        self.ok("users/2", method="DELETE", sid=sid)
+        self.assertEqual(self.login("åsa").code, 401)
+        self.link("åsa", sid)  # the name is free again
+
+    def test_older_accounts_with_capital_letters(self):
+        sid = self.account()
+
+        def older(name):  # an account under the key it had before
+            self.link("bo", sid)
+            id = self.x.store.get("LOGIN#bo")["id"]
+            self.x.store.write(store.delete("LOGIN#bo", "-"))
+            self.x.store.write(put("LOGIN#" + name, "-", {"id": id}))
+            self.x.store.write(store.delete("LOGIN#bo@example.test", "-"))
+            self.x.store.write(store.update("USER", key(id), "SET #username = :name, #email = :none, #pass = :pw", name=name, none="", pw=vault.hash_pw(PW)))
+            return id
+        big = older("Örjan")
+        for name in ("Örjan", "örjan"):
+            self.assertEqual(self.login(name).body["id"], big, name)
+        self.no(400, "Användarnamnet är upptaget", "users", {"username": "örjan", "email": "x@example.test"}, sid=sid)
+        small = older("örjan")  # both spellings could be accounts of their own
+        self.assertEqual([self.login(n).body["id"] for n in ("Örjan", "örjan")], [big, small])
+        self.ok(f"users/{big}", method="DELETE", sid=sid)
+        self.assertIsNone(self.x.store.get("LOGIN#Örjan"))
+        self.assertEqual(self.login("örjan").body["id"], small)  # the other account keeps its name
+
     def test_two_who_delete_each_other(self):
         anna = self.account()
         bo = self.sid(self.call("reset", {"token": self.link("bo", anna), "password": PW}))
@@ -329,6 +360,10 @@ class Shop(Case):
                 ({"sort": ""}, "Ordningen måste vara ett heltal, 0 eller mer"), ({"images": ["/etc/passwd"]}, "Ogiltig bild")]:
             with self.subTest(change):
                 self.no(400, error, "products", {**PRODUCT, **change}, sid=self.me)
+
+    def test_a_price_with_a_thousands_point(self):
+        self.assertEqual(self.ok("products", {**PRODUCT, "price": "12.000"}, sid=self.me)["price"], 12000)
+        self.no(400, "Priset måste vara ett heltal, 0 eller mer", "products", {**PRODUCT, "price": "12.00"}, sid=self.me)
 
     def test_product_life(self):
         r = self.ok("products", {**PRODUCT, "name": "Éken å äö!"}, sid=self.me)

@@ -20,6 +20,7 @@ MAIL = re.compile(f"[^{js.WS}@]+@[^{js.WS}@]+\\.[^{js.WS}@]+")
 # ---------- small helpers ----------
 def kr(n) -> str: return js.thousands(n, "&nbsp;") + "&nbsp;kr"
 def text(t) -> str: return "".join(f"<p>{p.replace('\n', '<br>')}</p>" for p in PARAGRAPH.split(esc(t)))
+def lines(t) -> str: return esc(t).replace("\n", "<br>")
 def setting(x, k) -> str: return x.conf("texts").get(k) or ""
 def href(p) -> str: return "/produkt/" + p["slug"]
 def ask(p) -> str: return f"/kontakt?produkt={p['id']}"
@@ -173,7 +174,7 @@ def furniture(x, c) -> str:
     def one(p):
         pics = "".join(f'<div style="aspect-ratio:4/5;overflow:hidden">{im(i, p["name"], p)}</div>' for i in p["images"][:2])
         return (f'<div id="{p["slug"]}"><div class="g2" style="gap:12px">{pics}</div><h2 class="d" style="font-size:34px;margin:22px 0 8px">{esc(p["name"])}</h2>'
-                f'<p class="mut">{esc(p["descr"])}</p>{spec([("Storlek", esc(p["size"])), *details(p), ("Pris", price(x, p))])}{buy_btn(x, p)}</div>')
+                f'<p class="mut">{lines(p["descr"])}</p>{spec([("Storlek", esc(p["size"])), *details(p), ("Pris", price(x, p))])}{buy_btn(x, p)}</div>')
     items = "".join(map(one, products(x, "mobler")))
     return f'<section class="pad"><div class="head"><h2 class="d">Möbler till salu</h2></div><div class="g2 one">{items}</div></section>' if items else ""
 
@@ -181,7 +182,7 @@ def furniture(x, c) -> str:
 def tops(x, c) -> str:
     return "".join(
         f'<section class="sec" id="{p["slug"] if i else "bordsskivor"}"><div class="row" style="align-items:center"><div class="c5" style="aspect-ratio:3/4;overflow:hidden">{pic(p)}</div>'
-        f'<div class="s7"><h2 class="d">{esc(p["name"])}</h2><p class="lead" style="margin:20px 0 28px">{esc(p["descr"])}</p>'
+        f'<div class="s7"><h2 class="d">{esc(p["name"])}</h2><p class="lead" style="margin:20px 0 28px">{lines(p["descr"])}</p>'
         f'{spec([("Storlek", esc(p["size"])), *details(p), ("Pris", price(x, p))])}{buy_btn(x, p)}</div></div></section>'
         for i, p in enumerate(products(x, "bordsskivor")))
 
@@ -193,7 +194,7 @@ def special_chips(x, c) -> str:
 def special(x, c) -> str:
     return "".join(
         f'<section class="pad" id="{p["slug"]}" style="padding-bottom:88px"><div class="row" style="align-items:center"><div class="{"s7 flip" if i % 2 else "c6"}" style="aspect-ratio:6/5;overflow:hidden">{pic(p)}</div>'
-        f'<div class="{"c5 first" if i % 2 else "s8"}"><h2 class="d">{esc(p["name"])}</h2><p style="margin-top:16px">{esc(p["descr"])}</p>'
+        f'<div class="{"c5 first" if i % 2 else "s8"}"><h2 class="d">{esc(p["name"])}</h2><p style="margin-top:16px">{lines(p["descr"])}</p>'
         f'{spec([("Storlek", esc(p["size"])), ("Pris", price(x, p)), *details(p)])}{buy_btn(x, p)}</div></div></section>'
         for i, p in enumerate(products(x, "specialtra")))
 
@@ -211,7 +212,7 @@ def price_chips(x, c) -> str:
 
 def price_list(x, c) -> str:
     def row(r):
-        amount = "På förfrågan" if r["amount"] is None else kr(r["amount"])[:-2] + esc(r["unit"])  # the unit replaces "kr"
+        amount = "På förfrågan" if r["amount"] is None or r["unit"] == "På förfrågan" else kr(r["amount"])[:-2] + esc(r["unit"])  # the unit replaces "kr"
         return f'<div class="pl"><span>{esc(r["label"])}</span><span>{esc(r["dim"])}</span><span>{amount}</span></div>'
     return "".join(f'<div class="sp" id="{esc(t)}"><h3 class="d">{esc(t)}</h3><div class="rows">{"".join(map(row, rows))}</div></div>' for t, rows in species(x))
 
@@ -231,8 +232,8 @@ def special_hours(x, c) -> str:
         return ""
     rows = ""
     for l in filter(None, setting(x, "special_rows").split("\n")):
-        day, _, hours = l.partition(":")
-        rows += f'<li><span>{esc(day)}</span><b class="b">{esc(js.trim(hours))}</b></li>'
+        day, *hours = re.split("(?<![0-9]):|:(?![0-9])", l, maxsplit=1)  # not inside a time such as 10:00
+        rows += f'<li><span>{esc(day)}</span><b class="b">{esc(js.trim("".join(hours)))}</b></li>'
     return (f'<section class="pad" style="padding-top:72px;padding-bottom:88px"><div class="sage row panel"><div class="c5"><h2 class="d">{esc(title)}</h2>'
             f'<p style="margin-top:16px;max-width:380px">{esc(setting(x, "special_text"))}</p></div><div class="s7"><ul class="spec" style="--line:#141514">{rows}</ul></div></div></section>')
 
@@ -299,7 +300,7 @@ def product_page(x, p, waiting) -> str:
     rows = [("Träslag", esc(p["wood"])), ("Mått", esc(p["size"])), *details(p)]
     return (f'<div class="crumb"><a href="/sortiment">Sortiment</a>  /  <a href="/{url}">{BACK.get(p["category"], "")}</a>  /  {esc(p["name"])}</div>'
             f'<section class="pad" style="padding-top:28px"><div class="row"><div class="c7"><div style="aspect-ratio:4/5;overflow:hidden">{pic(p)}</div>{f"<div class=\"thumbs\">{thumbs}</div>" if len(p["images"]) > 1 else ""}</div>'
-            f'<div class="c5"><h1 class="d" style="font-size:clamp(44px,5.6cqw,72px)">{esc(p["name"])}</h1><p style="margin:16px 0 28px">{esc(p["descr"])}</p>'
+            f'<div class="c5"><h1 class="d" style="font-size:clamp(44px,5.6cqw,72px)">{esc(p["name"])}</h1><p style="margin:16px 0 28px">{lines(p["descr"])}</p>'
             f'<div class="box">{product_box(x, p, waiting)}</div>{spec(rows)}</div></div></section>{others}')
 
 

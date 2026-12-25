@@ -77,6 +77,15 @@ test('product create, edit, hide, delete', async () => {
   const hid = (await api('products/' + c.id, 'PUT', { ...u.j, published: 0 })).j; assert.equal((await page('/produkt/' + c.slug)).code, 404); assert.equal(hid.published, 0);
   assert.equal((await api('products/' + c.id, 'DELETE')).code, 200); assert.equal((await api('products/' + c.id, 'DELETE')).code, 404);
 });
+test('the admin app reads prices the way people write them', async () => {
+  const src = readFileSync(join(HERE, 'admin/app.js'), 'utf8'), tidy = Function(src.match(/^const tidy = .*$/m)[0] + '\nreturn tidy;')();
+  for (const v of ['10.900', '10 900', '10\u00a0900', '10900', '10.900 kr', '10 900:-', '10900,00', '10900.00', '10.900,00', ' 10 900 kr ']) assert.equal(tidy(v), '10900', v);
+  assert.equal(tidy(''), ''); assert.equal(tidy('15 %'), '15'); assert.equal(tidy('1.250.000'), '1250000');
+  const b = { name: 'Prisprov', category: 'bordsplankor', buy_online: 1, stock: 1, published: 0, specs: [], images: [] };
+  for (const v of ['12.00', '12 00', '1.2000', '0.500', '12,000']) assert.equal((await api('products', 'POST', { ...b, price: tidy(v) })).code, 400, v);
+  assert.match(src, /b\[x\.k\] = .*x\.num \? tidy\(el\.value\)/); assert.match(src, /value: n \|\| tidy\(own\.value\) }/);
+  assert.doesNotMatch(src.match(/k: 'unit'.*$/m)[0], /På förfrågan/); // an empty price already means that
+});
 test('prices, hours, news and notices reach the shop', async () => {
   const p = (await api('prices')).j[0]; await api('prices/' + p.id, 'PUT', { ...p, amount: 98765 }); assert.match((await page('/prislista')).t, /98&nbsp;765/);
   const s = (await api('stores')).j[0]; s.hours[0] = '07–23'; assert.equal((await api('stores/' + s.id, 'PUT', s)).code, 200); assert.match((await page('/butiker')).t, /07–23/);
