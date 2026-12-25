@@ -10,6 +10,7 @@ from slab.store import Busy
 from slab.wire import Page, Query
 
 V = {f.stem: f.read_text("utf-8") for f in (Path(__file__).resolve().parent.parent / "views").glob("*.html")}
+HOUR = 3_600_000
 DAYS = ["Måndag", "Tisdag", "Onsdag", "Torsdag", "Fredag", "Lördag", "Söndag"]
 PARAGRAPH = re.compile(f"\n[{js.WS}]*\n")
 MAIL = re.compile(f"[^{js.WS}@]+@[^{js.WS}@]+\\.[^{js.WS}@]+")
@@ -467,6 +468,8 @@ def question(x, b, f, msg) -> Page:
         return Page(303, to="/kontakt?skickat")
     if not f["namn"] or not MAIL.fullmatch(f["epost"]) or not msg:
         return simple(x, "Något saknas", "Något saknas", '<p class="lead">Fyll i namn, en giltig e-postadress och ett meddelande.</p><a class="btn" style="margin-top:28px" href="/kontakt">Tillbaka</a>', 400)
+    if not (x.store.allow("q" + js.ascii_lower(f["epost"]), 3, HOUR, sliding=False) and x.store.allow("q*", 30, HOUR, sliding=False)):
+        return simple(x, "Försök senare", "Meddelandet skickades inte", '<p class="lead">Vi har fått många meddelanden på kort tid. Försök igen om en timme eller ring oss.</p><a class="btn" style="margin-top:28px" href="tel:0707818046">Ring oss</a>', 429)
     p = next((p for p in x.rows("PRODUCT") if p["id"] == js.ident(b.get("produkt"))), None)  # hidden products too
     orders.question(x, new_order(x, kind="question", product_id=p["id"] if p else None, product_name=p["name"] if p else "", name=f["namn"], email=f["epost"], message=msg))
     return Page(303, to="/kontakt?skickat")
@@ -532,6 +535,8 @@ def buy(x, p, b, f) -> Page:
                   discount_code=c["code"] if c["off"] else "", discount_id=d.get("id"), dpk=d.get("dpk") or "", store=f["butik"], pay="Stripe" if pay else "Test",
                   name=f["namn"], phone=f["telefon"], email=f["epost"], status=orders.WAITING if pay else "Ny", test=test,
                   token=secrets.token_hex(18), expires=x.now() // 1000 + 1860)
+    if pay and orders.unpaid(x, f["epost"]) >= 3:
+        return again(429, "Du har redan tre köp som väntar på betalning. Betala dem först, vänta en halvtimme eller ring oss.")
     failed = "Betalningen kunde inte startas. Inga pengar har dragits. Försök igen eller ring oss."
     try:
         got = orders.reserve(x, o, p, f["kod"], rev)
@@ -554,7 +559,12 @@ def buy(x, p, b, f) -> Page:
     except stripe.StripeError as e:
         log("ERROR", "payment_start_failed", ref=o["ref"], error=type(e).__name__, status=getattr(e, "status", None))
     try:
-        stripe.settle(x, o)  # gives the plank back if Stripe says a clear no
+        o = stripe.settle(x, o)  # gives the plank back if Stripe says a clear no
+        if o and o["status"] == orders.WAITING and o["session"]:  # only the first answer was lost: the page exists
+            try:
+                return Page(303, to=stripe.pay_page(x, o)["url"])
+            except stripe.StripeError:
+                stripe.abandon(x, o)  # nobody has the page's address, so close it and free the plank
     except Exception as e:
         log("ERROR", "payment_check_failed", ref=o["ref"], error=type(e).__name__, status=getattr(e, "status", None))
     x.forget()

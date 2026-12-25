@@ -22,6 +22,7 @@ LINKS = {"bordsplankor": ("/bordsplankor", "Se plankorna"), "mobler": ("/mobler"
 WHY_NEWS = "Du får det här för att du har anmält dig till vårt nyhetsbrev."
 SENDING, PAUSED, DRAFT, DONE = "Skickas", "Pausad", "Utkast", "Skickad"
 NO_CODE = "Rabattkoden gäller inte längre."
+RESTORED = "Databasen är återställd. En del kan redan ha fått mejlet, så kontrollera innan du fortsätter."
 NO_SERVER = "Mejlservern tar inte emot. Kontrollera e-postinställningarna och fortsätt sedan."
 
 
@@ -373,7 +374,7 @@ def _waits(x, run: _Run) -> bool:
         if w["product_id"] not in products or w["state"] == "sending" and w["claimed"] < x.now() - HOUR:
             x.store.write(delete("WAIT", sk, "#id = :id", id=w["id"]))
             continue
-        if w["state"] != "new" or w["next"] >= x.now() or w["tries"] >= 5:
+        if w["state"] != "new" or w["next"] >= x.now():
             continue
         p = x.store.get("PRODUCT", key(w["product_id"]))
         if not p or not p["published"] or p["stock"] <= 0:
@@ -392,7 +393,10 @@ def _waits(x, run: _Run) -> bool:
             "button": {"t": "Se den nu", "url": _go(x, "/produkt/" + p["slug"])},
             "why": "Du bad oss höra av oss om just den här varan. Din adress är nu borttagen från bevakningen."}),
             wait=w["id"])
-        if result == "failed":
+        if result == "failed" and w["tries"] + 1 >= 5:     # removed, so the customer can sign up again
+            log("ERROR", "wait_given_up", wait=w["id"])
+            x.store.write(delete("WAIT", sk, "#id = :id", id=w["id"]))
+        elif result == "failed":
             x.store.write(update("WAIT", sk, "SET #state = :new", "#id = :id", new="new", id=w["id"]))
         else:
             gone = _logged(x)

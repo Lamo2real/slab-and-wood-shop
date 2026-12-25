@@ -179,9 +179,10 @@ def _session(o: dict) -> dict:
 
 # ---------- connecting ----------
 @contextmanager
-def _locked(x, undo: list):
+def _locked(x, undo: list, safe=lambda was, waiting: False):
     """No checkout can start while the key is being changed. Gives the old settings and a function that saves new ones.
 
+    `safe` decides if the key may change although customers are paying: normally never.
     If anything fails, the steps in `undo` are run, but only when it is certain that nothing was saved."""
     now, mine = x.now(), secrets.token_hex(12)
     was = x.store.change(update(*STRIPE, "SET #lock_until = :until, #lock_id = :mine", "#lock_until < :now",
@@ -197,7 +198,8 @@ def _locked(x, undo: list):
                                     **new, one=1, zero=0, none="", mine=mine, now=x.now())):
             raise StripeError(DOWN)
     try:
-        if orders.pending(x):  # read after the lock, so nobody can slip in between
+        waiting = orders.pending(x)  # read after the lock, so nobody can slip in between
+        if waiting and not safe(was, waiting):
             raise StripeError(PAYING)
         yield was, save
     except Exception as why:
@@ -234,6 +236,25 @@ def _old_key(x, was: dict) -> str | None:
         return None
 
 
+def _takes_over(x, was: dict, k: str, waiting: list[dict]) -> bool:
+    """Stripe no longer accepts the old key, so it can never settle these orders, but the new key can see every payment.
+    Only when the payment pages have closed: until then a customer may still be paying."""
+    rows = [orders.by_id(x, w["id"]) for w in waiting]
+    if not was["key"] or not all(o and o["session"] and x.now() > o["expires"] * 1000 for o in rows):
+        return False  # an order without a page ends by itself, see settle
+    pages = [o["session"] for o in rows]
+
+    def answer(key: str, page: str) -> int:
+        try:
+            _call(x, "GET", "checkout/sessions/" + page, k=key)
+            return 200
+        except StripeError as e:
+            if e.status is None:
+                raise
+            return e.status
+    return answer(_open(x, was["key"]), pages[0]) == 401 and all(answer(k, p) == 200 for p in pages)
+
+
 def connect(x, key) -> None:
     """Tries the key for real: opens a payment page and closes it again. No money moves."""
     k = js.trim(js.string(key)) if js.truthy(key) else ""
@@ -248,7 +269,7 @@ def connect(x, key) -> None:
     if x.cfg.secure and mode == "test":
         raise StripeError("Det här är en testnyckel. Använd nyckeln för riktiga betalningar, rk_live_.")
     undo: list = []
-    with _locked(x, undo) as (was, save):
+    with _locked(x, undo, lambda was, waiting: _takes_over(x, was, k, waiting)) as (was, save):
         t = secrets.token_hex(12)
         s = _call(x, "POST", "checkout/sessions", _session({
             "ref": "KONTROLL", "email": None, "token": t, "amount": 10, "product_name": "Kontroll av anslutning",

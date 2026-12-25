@@ -194,6 +194,11 @@ class Store:
                 return rows[:limit]
         return rows
 
+    def newest(self, pk):
+        """Rows from the last to the first. Reads one page at a time, so stop as soon as you have enough."""
+        for page in self._pages(pk, None, None, ScanIndexForward=False):
+            yield from map(_unpack, page["Items"])
+
     def count(self, pk, *, after=None) -> int:
         return sum(page["Count"] for page in self._pages(pk, after, None, Select="COUNT"))
 

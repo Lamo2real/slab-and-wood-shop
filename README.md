@@ -66,11 +66,32 @@ Change the `default` in `infra/variables.tf` through a pull request:
 
 - `launch_approved`: the shop can be opened in the admin app. Until then it is always closed.
 - `search_visible`: search engines may show the shop.
-- `domain`, and `zone_id` if its DNS is in Route 53. Otherwise add the records from the Terraform output `certificate_records` by hand. When the certificate is issued, set `domain_live`.
+- `domain`: then add the records from the Terraform output `certificate_records` by hand where the DNS is. When the certificate is issued, set `domain_live`, and point the domain, `www` and `admin` to CloudFront.
+- `zone_id`: leave it empty. The pipeline has no rights in Route 53, so every deploy would fail. To use it, a person with admin access must first give the role in `infra/bootstrap` rights to that one zone.
 
 ### Restore the database
 
-Restore to a new table from the last 35 days, import it into Terraform as the main table, then run the worker with `{"job":"lockdown"}` before the shop uses it: that signs everyone out and stops old login links. Then compare Stripe's payments with the orders.
+Needs a person with admin access, who works in AWS CloudShell. The worker runs every minute, so it must be stopped before it sees the old data.
+
+1. Close the shop in the admin app. Through a pull request, set `state = "DISABLED"` on `aws_cloudwatch_event_rule.tick` in `infra/lambda.tf`. Turning it off by hand is undone by the next deploy.
+2. Restore to a new table, for example `slabwood-prod-2`, from the last 35 days.
+3. In `infra/bootstrap`, add the new table's name to the statements `Tables` and `NoCustomerData`, and apply it. The pipeline only has rights to the exact name `slabwood-prod`.
+4. In `infra/`, with no deploy running: `terraform init` as below, `terraform state rm aws_dynamodb_table.main`, `terraform import aws_dynamodb_table.main slabwood-prod-2`. Then merge a pull request that gives the table that name in `infra/data.tf`.
+5. Right after that deploy, test the function `slabwood-prod-worker` with `{"job":"lockdown"}`. It signs everyone out, stops old login links, pauses campaigns and drops waiting mails.
+6. Compare Stripe's payments with the orders. The restored shop may be open again, so close it if it is. Everything after the restore point is lost, also who has unsubscribed: enter that again before a campaign is continued.
+7. Remove `state = "DISABLED"` through a pull request, then open the shop.
+
+### If a deploy stops halfway
+
+Two errors come back in every later deploy until a person with admin access repairs Terraform's state in AWS CloudShell. First check that no deploy is running. In `infra/`:
+
+```bash
+terraform init -backend-config="bucket=<STATE_BUCKET>"
+terraform untaint '<address>'       # "Instance cannot be destroyed": the resource was made, but a later step failed
+terraform force-unlock <lock id>    # "Error acquiring the state lock": the deploy was cut off
+```
+
+Before `untaint`, check in the AWS console that the resource exists and works. Never remove `prevent_destroy`. Then start Deploy again.
 
 ## Private data
 

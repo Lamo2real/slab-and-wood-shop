@@ -53,8 +53,22 @@ def pending(x) -> list[dict]:
     return x.store.query("PENDING")
 
 
+def unpaid(x, email: str) -> int:
+    """How many orders this address has waiting for payment. Each one keeps a plank off the shelf."""
+    rows = [by_id(x, w["id"]) for w in pending(x)]
+    return sum(bool(o) and _buyer(o) == _buyer({"email": email}) for o in rows)
+
+
 def listing(x) -> list[dict]:
-    return [shape("ORDER", o) for o in x.store.query("ORDER", desc=True) if not o.get("hidden")][:500]
+    """The newest ones. Questions have their own limit, so spam can never push out an order."""
+    out, room = [], {"order": 500, "question": 200}
+    for o in x.store.newest("ORDER"):
+        if not o.get("hidden") and room[o["kind"]]:
+            room[o["kind"]] -= 1
+            out.append(shape("ORDER", o))
+            if not any(room.values()):
+                break
+    return out
 
 
 # ---------- parts of a transaction ----------

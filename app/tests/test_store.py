@@ -102,6 +102,7 @@ class Items(Base):
         for sk in ("3#a", "3#b", "33#a"):
             self.s.write(put("WAIT", sk, {"id": sk}))
         self.assertEqual([r["id"] for r in self.s.query("WAIT", prefix="3#")], ["3#a", "3#b"])
+        self.assertEqual(list(self.s.newest("WAIT")), self.s.query("WAIT", desc=True))
 
     def test_ids_are_never_reused(self):
         self.assertEqual([self.s.next_id("order"), self.s.next_id("order"), self.s.next_id("sub")], [1, 2, 1])

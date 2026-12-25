@@ -66,7 +66,7 @@ jobs:
             else empty end
         run: |
           if [ -z "$TF_VAR_alert_email" ]; then echo "::warning::The secret ALERT_EMAIL is missing, so nobody gets the alarms."; fi
-          show() { jq -r "$SHOW" | sed -E 's/[a-z0-9]+\.execute-api/***.execute-api/g; s#apis/[a-z0-9]+#apis/***#g'; }
+          show() { jq -r "$SHOW" | sed -E 's/[a-z0-9]+\.execute-api/***.execute-api/g; s#apis/[a-z0-9]+#apis/***#g; s/(\(|:|%2F)[a-z0-9]{10}([^a-z0-9]|$)/\1***\2/g'; }
           cd infra
           terraform init -input=false -lockfile=readonly -backend-config="bucket=$STATE_BUCKET"
           terraform plan -json -input=false -lock-timeout=5m -out="$RUNNER_TEMP/plan" | show

@@ -23,7 +23,12 @@ class X:
     """The parts of Ctx that shop.py uses."""
     def __init__(self, **tables):
         self.t, self.ids, self.forgot = tables, 40, 0
-        self.now, self.cfg, self.store = lambda: NOW, NS(shop_url="http://localhost:1"), NS(next_id=self.next_id)
+        self.now, self.cfg, self.store = lambda: NOW, NS(shop_url="http://localhost:1"), NS(next_id=self.next_id, allow=self.allow)
+        self.tried = {}
+
+    def allow(self, k, limit, ms, *, sliding):
+        self.tried[k] = self.tried.get(k, 0) + 1
+        return self.tried[k] <= limit
 
     def next_id(self, kind):
         assert kind == "order"
@@ -62,7 +67,7 @@ class Case(unittest.TestCase):
                     subscribe=lambda x, v: "@" in v, pending=lambda x, t: {"email": "<a@b.se>", "discount_id": None} if t == "ok&" else None,
                     confirm=lambda x, t: {"code": {"d": {"code": "HEJ-1", "kind": "percent", "value": 10, "ends": None, "max_uses": 1, "first_order": 1, "subscriber_id": 1}}, "none": {"d": None}}.get(t),
                     leaving=lambda x, t: {"email": "a@b.se"} if t == "ok&" else None, leave=lambda x, t: t == "ok&", wait_for=lambda x, id, v: self.log("wait", id, v) or "@" in v)
-        orders = NS(WAITING="Väntar på betalning", reserve=self.reserve, question=lambda x, o: self.log("question", o), by_ref=lambda x, ref: order(),
+        orders = NS(WAITING="Väntar på betalning", reserve=self.reserve, question=lambda x, o: self.log("question", o), by_ref=lambda x, ref: order(), unpaid=lambda x, email: 0,
                     by_token=lambda x, ref, t: order() if t == "hemlig" else None)
         stripe = NS(StripeError=StripeError, live=lambda x: self.live, connected=lambda x: self.connected, pay_page=self.pay_page, settle=self.settle,
                     abandon=lambda x, o: self.log("abandon") or self.settle(x, o))
@@ -197,6 +202,15 @@ class Forms(Case):
         self.assertEqual(self.post("/fraga", namn="A", epost="a@b.se", meddelande=" Hej ", produkt="1").to, "/kontakt?skickat")
         o = self.calls[0][1]
         self.assertEqual((o["kind"], o["status"], o["message"], o["product_id"], o["product_name"], o["created"][:10]), ("question", "Ny", "Hej", 1, "Planka 1", "2026-05-20"))
+
+    def test_contact_has_a_limit(self):
+        ask = lambda e: self.post("/fraga", namn="A", epost=e, meddelande="Hej")
+        codes = [ask(e).code for e in ("a@b.se", "A@b.se", "a@b.se", "a@b.se")]
+        self.assertEqual(codes, [303, 303, 303, 429])
+        self.assertIn("Meddelandet skickades inte", ask("a@b.se").html)
+        codes = [ask(f"{i}@b.se").code for i in range(30)]
+        self.assertEqual(codes, [303] * 27 + [429] * 3)  # 30 in an hour from everyone together
+        self.assertEqual(len(self.called("question")), 30)
 
     def test_newsletter(self):
         self.assertEqual(self.post("/nyhetsbrev", epost="a@b.se").to, "/nyhetsbrev?tack")

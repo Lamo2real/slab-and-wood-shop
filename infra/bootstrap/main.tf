@@ -145,6 +145,7 @@ resource "aws_iam_policy" "edge" {
     Statement = [
       { Sid = "CreateApi", Effect = "Allow", Resource = "arn:aws:apigateway:${local.region}::/apis", Action = "apigateway:POST", Condition = { StringEquals = { "aws:RequestTag/app" = "slabwood" } } },
       { Sid = "Apis", Effect = "Allow", Resource = ["arn:aws:apigateway:${local.region}::/apis/*", "arn:aws:apigateway:${local.region}::/tags/*"], Action = ["apigateway:GET", "apigateway:POST", "apigateway:PUT", "apigateway:PATCH", "apigateway:DELETE"] },
+      { Sid = "TagNewStage", Effect = "Allow", Resource = "arn:aws:apigateway:${local.region}::/apis/*/stages", Action = "apigateway:TagResource", Condition = { StringEquals = { "aws:RequestTag/app" = "slabwood" } } },
       { Sid = "ListApis", Effect = "Allow", Resource = "arn:aws:apigateway:${local.region}::/apis", Action = "apigateway:GET" },
       { Sid = "CreateDistribution", Effect = "Allow", Resource = "*", Action = "cloudfront:CreateDistribution", Condition = { StringEquals = { "aws:RequestTag/app" = "slabwood" } } },
       { Sid = "CreateParts", Effect = "Allow", Resource = "*", Action = ["cloudfront:CreateFunction", "cloudfront:CreateKeyValueStore", "cloudfront:CreateOriginAccessControl", "cloudfront:CreateCachePolicy", "cloudfront:CreateOriginRequestPolicy", "cloudfront:CreateResponseHeadersPolicy", "cloudfront:List*"] },
@@ -179,7 +180,9 @@ resource "aws_iam_policy" "guard" {
       { Sid = "NotOtherDistributions", Effect = "Deny", Resource = "arn:aws:cloudfront::${local.account}:distribution/*", Action = "cloudfront:*", Condition = { StringNotEquals = { "aws:ResourceTag/app" = "slabwood" } } },
       { Sid = "NotOtherApis", Effect = "Deny", Resource = ["arn:aws:apigateway:${local.region}::/apis/??????????", "arn:aws:apigateway:${local.region}::/apis/*/stages/*"], Action = "apigateway:*", Condition = { StringNotEquals = { "aws:ResourceTag/app" = "slabwood" } } },
       { Sid = "NotPartsOfOtherApis", Effect = "Deny", Resource = "arn:aws:apigateway:${local.region}::/apis/*/*", Action = "apigateway:*", Condition = { Null = { "aws:ResourceTag/app" = "false" }, StringNotEquals = { "aws:ResourceTag/app" = "slabwood" } } },
-      { Sid = "NoClaimingOtherApis", Effect = "Deny", Resource = "arn:aws:apigateway:${local.region}::/tags/*", Action = "apigateway:*", Condition = { "ForAnyValue:StringEquals" = { "aws:TagKeys" = ["app"] } } },
+      # New APIs and stages may get the tag. "$${*}" is a literal star, which AWS uses for an API that has no id yet.
+      { Sid = "NoClaimingOtherApis", Effect = "Deny", Action = "apigateway:*", Condition = { "ForAnyValue:StringEquals" = { "aws:TagKeys" = ["app"] } }
+      NotResource = ["arn:aws:apigateway:${local.region}::/apis", "arn:aws:apigateway:${local.region}::/apis/*/stages", "arn:aws:apigateway:${local.region}::/tags/*%2Fapis%2F$${*}"] },
     ]
   })
 }

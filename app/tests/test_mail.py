@@ -32,6 +32,7 @@ def ctx(smtp=None, left=60, now=1735689600000):
     x.now = lambda: x.clock
     x.left = lambda: left
     x.smtp = lambda: smtp
+    x.cfg = types.SimpleNamespace(local=True)
     x.vault = LocalVault("unused.key", {"SECRET_KEY": KEY})
     x.files = types.SimpleNamespace(outbox=lambda *a: x.sent.append(a))
     return x
@@ -326,6 +327,10 @@ class Mail(unittest.TestCase):
         self.assertFalse(mail.ready(x))
         mail.send(x, "a@example.test", "Ämne", "Text", "<p>")
         self.assertEqual(x.sent, [("a@example.test", "Ämne", "Text", "<p>")])
+        x.cfg.local = False                             # in the cloud it must never look as if the mail was sent
+        with self.assertRaises(mail.MailError) as e:
+            mail.send(x, "a@example.test", "Ämne", "Text")
+        self.assertEqual((e.exception.maybe_sent, len(x.sent)), (False, 1))
         half = types.SimpleNamespace(host="h", port=465, user="u", password="", sender="")
         self.assertFalse(mail.ready(ctx(half)))
         half.password = "p"

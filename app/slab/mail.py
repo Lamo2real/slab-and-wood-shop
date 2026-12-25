@@ -1,4 +1,4 @@
-"""Sends mail through the shop's own mailbox (SMTP over TLS). Without settings the mail goes to x.files.outbox."""
+"""Sends mail through the shop's own mailbox (SMTP over TLS). On your own computer, without settings, it goes to x.files.outbox."""
 import base64
 import re
 import secrets
@@ -106,6 +106,8 @@ def send(x, to, subject, text, html=None, headers=None) -> None:
     try:
         box = _mailbox(x)
         if not box:
+            if not x.cfg.local:  # the setting was removed while mails were being sent
+                raise MailError("E-post är inte inkopplad")
             x.files.outbox(to, subject, text, html)
             return
         end = time.monotonic() + min(20, x.left() - 3)

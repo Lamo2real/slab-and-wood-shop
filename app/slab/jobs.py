@@ -16,7 +16,8 @@ def run(x, event: dict) -> dict:
         return kick(x)
     if name == "init":
         done = seed.init(x, bool(event.get("new_link")))
-        _step(x, "prices", lambda: sale.fresh(x))       # the price history starts with the shop
+        # The price history starts with the shop. Not fresh: a tick on the empty table may already have marked the day.
+        _step(x, "prices", lambda: sale.track(x))
         return done
     if name == "lockdown":
         return lockdown(x)
@@ -97,7 +98,14 @@ def _send(x, j: dict) -> None:
 
 
 def lockdown(x) -> dict:
-    """After a restore: every session and every password link stops working."""
+    """After a restore: sessions and password links stop working, campaigns are paused and waiting mails are dropped."""
+    for c in x.store.query("CAMPAIGN"):
+        x.store.write(update("CAMPAIGN", key(c["id"]), "SET #status = :paused, #error = :why", "#status = :going",
+                             paused=market.PAUSED, why=market.RESTORED, going=market.SENDING))
+    for j in x.store.query("JOB"):
+        x.store.write(delete("JOB", j["id"]))
+    # Signed links hold only the number. Numbers given out after the restore point must not come again.
+    x.store.write(update("SEQ", "sub", "ADD #n :gap", upsert=True, gap=100_000))
     users = x.store.query("USER")
     for u in users:
         x.store.write(update("USER", key(u["id"]), "SET #epoch = #epoch + :one, #link_sha = :none",

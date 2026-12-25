@@ -340,6 +340,34 @@ class Jobs(Case):
         with self.assertRaises(ValueError):
             jobs.run(self.x, {})
 
+    def test_the_price_history_starts_although_a_tick_came_first(self):
+        d = tempfile.mkdtemp(prefix="slab-market-")
+        self.addCleanup(shutil.rmtree, d)
+        client, table = open_table(d)
+        self.addCleanup(client.close)
+        self.x.store, self.x.memo = Store(client, table, lambda: self.t), {}
+        jobs.run(self.x, {"job": "tick"})
+        self.assertTrue(jobs.run(self.x, {"job": "init"})["seeded"])
+        p = self.product()
+        n = len(self.x.store.query("PRICELOG"))
+        jobs.run(self.x, {"job": "init"})       # every deploy runs it again
+        self.assertEqual(len(self.x.store.query("PRICELOG")), n)
+        self.t += MIN
+        jobs.sale.manage(self.x, "POST", 0, {"products": [p["id"]], "kind": "percent", "value": 20, "active": 1})
+        self.assertEqual(jobs.sale.offer(self.x, p)["was"], p["price"])
+
+    def test_after_a_restore_nothing_is_sent_again(self):
+        self.join("a", "b")
+        i, sub = self.campaign(), self.x.store.next_id("sub")
+        draft = self.campaign(send=False)
+        self.add()
+        jobs.run(self.x, {"job": "lockdown"})
+        self.run_with(lambda x, e: self.fail("sent"))
+        self.assertEqual((self.box, self.x.store.query("JOB")), ([], []))
+        self.assertEqual((self.state(i)[0], self.state(draft)[0]), (market.PAUSED, market.DRAFT))
+        self.assertEqual(self.x.store.get("CAMPAIGN", key(i))["error"], market.RESTORED)
+        self.assertGreater(self.x.store.next_id("sub"), sub + 1000)     # old signed links hit nobody new
+
 
 class Waits(Case):
     def test_order_failure_and_clean_up(self):
@@ -374,6 +402,24 @@ class Waits(Case):
         self.t += HOUR
         self.pump()
         self.assertEqual((x.store.query("WAIT"), len(self.box)), ([], 3))
+
+    def test_given_up_after_five_tries_and_a_new_sign_up_works(self):
+        p = self.product(stock=0, soon=1)
+        market.wait_for(self.x, p["id"], "eva@example.test")
+        self.product(stock=1)
+        self.answer = {"eva@example.test": "no"}
+        for left in (1, 1, 1, 1, 0):
+            self.pump()
+            self.assertEqual(len(self.x.store.query("WAIT")), left)
+            self.t += HOUR + 1
+        self.assertEqual([r["level"] for r in self.logs() if r["event"] == "wait_given_up"], ["ERROR"])
+        self.assertNotIn("eva@", json.dumps(self.logs()))
+        self.answer = {}
+        self.product(stock=0)
+        market.wait_for(self.x, p["id"], "eva@example.test")
+        self.product(stock=1)
+        self.pump()
+        self.assertEqual(self.to("finns igen"), ["eva@example.test"])
 
     def test_a_deleted_product(self):
         a = self.product(stock=0, soon=1)

@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import io
 import json
+import re
 import secrets
 import shutil
 import tempfile
@@ -12,15 +13,19 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from fnmatch import fnmatchcase
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import parse_qsl
 
 from dev.boot import boot, fresh
-from slab import js, market, orders, stripe
+from slab import js, market, orders, shop, stripe
 from slab.check import Bad
 from slab.orders import CANCELLED, WAITING
 from slab.store import Busy, delete, key, put, update
+from slab.wire import Query
 
 LIVE, LIVE2, TEST = "rk_live_" + "pretend01", "rk_live_" + "pretend02", "rk_test_" + "pretend03"
 S = ("SETTING", "stripe")
@@ -37,6 +42,7 @@ class FakeStripe(ThreadingHTTPServer):
 
     def clear(self):
         self.pages, self.idem, self.hooks, self.calls, self.fail, self.before = {}, {}, {}, [], {}, None
+        self.revoked = set()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -66,7 +72,7 @@ class Handler(BaseHTTPRequestHandler):
         for start, (code, out) in f.fail.items():
             if name.startswith(start):
                 return code, out
-        if self.headers["authorization"].removeprefix("Bearer ") not in (LIVE, LIVE2, TEST):
+        if self.headers["authorization"].removeprefix("Bearer ") not in {LIVE, LIVE2, TEST} - f.revoked:
             return 401, {"error": {"message": "bad key"}}
         if parts[0] == "webhook_endpoints":
             if self.command == "DELETE":
@@ -457,6 +463,112 @@ class Money(unittest.TestCase):
                 fn()
         self.assertEqual((self.setting()["rev"], self.setting()["lock_until"], self.fake.calls), (1, 0, []))
 
+    def test_a_new_key_saves_the_orders_of_a_revoked_one(self):
+        self.live(), self.stock(2)
+        a, b = (self.buy()[1] for _ in range(2))
+        pages = [self.fake.pages[stripe.pay_page(self.ctx(), o)["id"]] for o in (a, b)]
+
+        def refused(key=LIVE2):
+            with self.assertRaisesRegex(stripe.StripeError, "betalar just nu"):
+                stripe.connect(self.ctx(), key)
+        self.fake.revoked = {LIVE}
+        refused()  # a customer may still be on the payment page
+        self.time, self.fake.revoked = 1_861_000, set()
+        refused()  # the old key still works
+        self.fake.revoked = {LIVE}
+        refused(LIVE)
+        self.fake.fail = {"GET checkout/sessions/" + pages[1]["id"]: (404, {})}
+        refused()  # a key for another account cannot see the payments
+        self.fake.fail = {}
+        with self.assertRaisesRegex(stripe.StripeError, "betalar just nu"):
+            stripe.disconnect(self.ctx())
+        self.assertEqual((self.setting()["rev"], self.setting()["lock_until"]), (1, 0))
+        stripe.connect(self.ctx(), LIVE2)
+        self.assertEqual(self.setting()["last4"], LIVE2[-4:])
+        pages[0].update(status="complete", payment_status="paid")
+        pages[1].update(status="expired")
+        stripe.sweep(self.ctx(), 5)
+        self.assertEqual([orders.by_ref(self.x, o["ref"])["status"] for o in (a, b)], ["Ny", CANCELLED])
+        self.assertEqual((self.product()["stock"], orders.pending(self.x)), (1, []))
+
+    def test_a_revoked_key_and_an_order_without_a_page(self):
+        self.live()
+        self.buy()
+        self.fake.revoked = {LIVE}
+        with self.assertRaisesRegex(stripe.StripeError, "betalar just nu"):
+            stripe.connect(self.ctx(), LIVE2)
+
+    # ---------- the checkout page ----------
+    def checkout(self, **over):
+        x = self.ctx()
+        form = {"pris": self.p["price"], "butik": "Stockholm", "namn": "Åsa", "telefon": "070", "epost": "kund@example.test", **over}
+        return shop.shop_post(x, "/kassa/" + self.p["slug"], Query(js.form(form.items())))
+
+    def lose_the_first_answer(self, after=None):
+        """Stripe makes the page, but the shop never hears of it."""
+        real, seen = stripe._call, []
+
+        def call(x, method, path, *a, **k):
+            got = real(x, method, path, *a, **k)
+            if method == "POST" and path == "checkout/sessions" and not seen:
+                seen.append(1)
+                raise stripe.StripeError(stripe.DOWN)
+            if method == "GET" and after:
+                raise after
+            return got
+        p = mock.patch.object(stripe, "_call", call)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_lost_answer_still_leads_to_the_payment_page(self):
+        self.live()
+        self.lose_the_first_answer()
+        r = self.checkout()
+        self.assertEqual((r.code, r.to), (303, list(self.fake.pages.values())[-1]["url"]))
+        self.assertEqual(len(orders.pending(self.x)), 1)
+
+    def test_lost_answer_twice_gives_the_plank_back(self):
+        self.live()
+        real = stripe.settle
+        self.lose_the_first_answer()
+
+        def settle(x, o):  # the page is found, but Stripe goes away before its address is read
+            o = real(x, o)
+            self.fake.fail = {"GET": (500, {})} if o["status"] == WAITING else {}
+            return o
+        expire = lambda name: name.endswith("/expire") and self.fake.fail.clear()
+        self.fake.before = expire
+        with mock.patch.object(stripe, "settle", settle):
+            self.assertEqual(self.checkout().code, 502)
+        self.assertEqual((self.product()["stock"], orders.pending(self.x)), (1, []))
+
+    def test_one_address_cannot_hold_every_plank(self):
+        self.live(), self.stock(9)
+        codes = [self.checkout(epost=e).code for e in ["kund@example.test"] * 3 + ["KUND@example.test", "annan@example.test"]]
+        self.assertEqual(codes, [303] * 3 + [429, 303])
+        self.assertEqual(self.product()["stock"], 5)
+        self.fake.pages[orders.by_id(self.x, orders.pending(self.x)[0]["id"])["session"]].update(status="complete", payment_status="paid")
+        self.time = 121_000
+        stripe.sweep(self.ctx(), 5)
+        self.assertEqual(self.checkout().code, 303)  # one is paid, so there is room for a new one
+
+    def test_the_shops_rights_cover_its_own_limits_only(self):
+        iam = (Path(__file__).resolve().parents[2] / "infra/iam.tf").read_text("utf-8")
+        allowed = re.findall(r'"(RATE#[^"]*)"', iam.split("shop_both = [")[1].split("]")[0])
+        self.live()
+        with mock.patch.object(self.x.store, "allow", return_value=True) as allow:
+            self.checkout()
+            shop.shop_post(self.ctx(), "/fraga", Query(js.form({"namn": "A", "epost": "a@b.se", "meddelande": "Hej"}.items())))
+            shop.shop_post(self.ctx(), "/nyhetsbrev", Query("epost=a@b.se"))
+            self.x.store.write(update("PRODUCT", key(self.p["id"]), "SET #stock = :z, #soon = :one", z=0, one=1))
+            shop.shop_post(self.ctx(), "/bevaka", Query(f"produkt={self.p['id']}&epost=a@b.se"))
+        used = ["RATE#" + c.args[0] for c in allow.call_args_list]
+        self.assertEqual(len(used), 6)
+        for k in used:
+            self.assertTrue(any(fnmatchcase(k, a) for a in allowed), k)
+        for k in ("RATE#u1", "RATE#nadmin", "RATE#pw1", "RATE#fa@b.se", "RATE#f*"):  # the admin app's
+            self.assertFalse(any(fnmatchcase(k, a) for a in allowed), k)
+
     def test_nobody_pays_while_connecting(self):
         self.live()
         got, seen = [], []
@@ -574,6 +686,25 @@ class Money(unittest.TestCase):
         orders.remove(self.x, o["id"])
         self.assertIsNone(orders.by_id(self.x, o["id"]))
         self.assertEqual(self.buyers(), 1)  # the paid order still counts, the cancelled one is not taken off twice
+
+    def test_questions_never_push_out_orders(self):
+        def rows(kind, n):
+            for _ in range(n):
+                i = self.x.store.next_id("order")
+                self.x.store.write(put("ORDER", key(i), {**orders.EMPTY, "id": i, "ref": f"NS-{i}", "kind": kind, "created": ""}))
+        rows("order", 3), rows("question", 205), rows("order", 1)
+        L = orders.listing(self.x)
+        self.assertEqual([sum(o["kind"] == k for o in L) for k in ("order", "question")], [4, 200])
+        self.assertEqual([o["id"] for o in L], sorted((o["id"] for o in L), reverse=True))
+
+    def test_the_list_stops_reading_when_it_is_full(self):
+        def newest(pk):
+            for i in range(9999, 0, -1):
+                yield {"id": i, "kind": "order" if i % 2 else "question"}
+                read.append(i)
+        read = []
+        x = SimpleNamespace(store=SimpleNamespace(newest=newest))
+        self.assertEqual((len(orders.listing(x)), len(read) < 1100), (700, True))
 
     def test_question_and_listing(self):
         base = {"created": js.iso(self.x.now()), "name": "A", "email": "a@example.test", "message": "Hej"}
