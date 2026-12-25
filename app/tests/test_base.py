@@ -218,15 +218,14 @@ class Conf(unittest.TestCase):
     def test_local(self):
         c = conf.load({})
         self.assertEqual((c.shop, c.admin, c.shop_url, c.admin_url), ("localhost:4180", "admin.localhost:4180", "http://localhost:4180", "http://admin.localhost:4180"))
-        self.assertEqual((c.local, c.secure, c.approved, c.mail_gap, c.site, c.port, c.stripe_api), (True, False, True, 1000, "", 4180, "https://api.stripe.com"))
+        self.assertEqual((c.local, c.secure, c.mail_gap, c.site, c.port, c.stripe_api), (True, False, 1000, "", 4180, "https://api.stripe.com"))
         self.assertEqual(Path(c.data_dir).parts[-2:], ("app", "data"))
         self.assertEqual(conf.load({"STRIPE_API": "http://x", "MAIL_GAP": "0"}).stripe_api, "http://x")
         self.assertEqual(conf.load({"MAIL_GAP": "0"}).mail_gap, 0)
 
     def test_cloud(self):
-        c = conf.load({"HTTPS": "1", "SHOP_HOST": "Butik.SE", "ADMIN_HOST": "admin.localhost", "SHOP_ALIASES": "A.net, www.butik.se,", "APPROVED": "0", "SITE": "shop", "STRIPE_API": "http://x"})
-        self.assertEqual((c.shop_url, c.shop_aliases, c.admin_aliases, c.local, c.approved, c.stripe_api), ("https://butik.se", ("a.net", "www.butik.se"), (), False, False, "https://api.stripe.com"))
-        self.assertFalse(conf.load({"APPROVED": ""}).approved)
+        c = conf.load({"HTTPS": "1", "SHOP_HOST": "Butik.SE", "ADMIN_HOST": "admin.localhost", "SHOP_ALIASES": "A.net, www.butik.se,", "SITE": "shop", "STRIPE_API": "http://x"})
+        self.assertEqual((c.shop_url, c.shop_aliases, c.admin_aliases, c.local, c.stripe_api), ("https://butik.se", ("a.net", "www.butik.se"), (), False, "https://api.stripe.com"))
         self.assertFalse(conf.load({"ADMIN_HOST": "admin.localhost.evil.se"}).local)
         with self.assertRaises(ValueError):
             conf.load({"SITE": "Shop"})

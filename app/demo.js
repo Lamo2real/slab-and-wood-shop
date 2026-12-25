@@ -16,7 +16,7 @@ for (const k of ['HTTPS', 'SHOP_HOST', 'ADMIN_HOST', 'SECRET_KEY', 'SMTP_HOST', 
 Object.assign(process.env, { DATA_DIR: DATA, PORT: '4181', STRIPE_API: `http://127.0.0.1:${fake.address().port}` });
 const { get, run, insert } = await import('./db.js'), { connect, put } = await import('./stripe.js');
 const { track } = await import('./sale.js'); // notes the ordinary prices first
-await connect('rk_test_' + 'demobutik'); put('site_open', '1');
+await connect('rk_test_' + 'demobutik');
 run("UPDATE products SET stock=0,soon=1 WHERE slug='trissa-i-alm'");
 const pid = s => JSON.stringify([get('SELECT id FROM products WHERE slug=?', s).id]), sale = { everything: 0, starts: '2020-01-01' };
 insert('sales', { ...sale, products: pid('bookmatch-europeisk-valnot'), kind: 'price', value: 10900 }); insert('sales', { ...sale, products: pid('soffbord-europeisk-valnot'), kind: 'percent', value: 20 }); track(); // and then the sale prices

@@ -297,11 +297,11 @@ class Local(unittest.TestCase):
 
     def test_whole_way(self):
         r, b = self.go("GET", "/")
-        self.assertEqual((r.status, r.getheader("Retry-After")), (503, "86400"))
-        self.assertIn("Vi öppnar snart", b.decode())
+        self.assertEqual(r.status, 200)  # open from the start, with nothing set up
+        self.assertIn('<div class="page">', b.decode())
         r, b = self.go("GET", "/style.css")
         self.assertEqual(b, (entry.BASE / "public/style.css").read_bytes())
-        self.assertEqual(self.go("GET", "/", x_viewer_host="admin.localhost")[0].status, 503)   # only the server sets it
+        self.assertEqual(self.go("GET", "/", x_viewer_host="admin.localhost")[1], self.go("GET", "/")[1])   # only the server sets it
         r, b = self.go("HEAD", "/img/hero.jpg")
         self.assertEqual((r.status, b), (200, b""))
         self.assertEqual(self.go("GET", "/img/hero.jpg")[1], (entry.BASE / "public/img/hero.jpg").read_bytes())

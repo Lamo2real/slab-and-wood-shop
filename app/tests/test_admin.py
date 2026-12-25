@@ -448,7 +448,7 @@ class Shop(Case):
             self.no(400, "Stripe svarar inte", "stripe", {"password": PW, "key": "k"}, sid=self.me)
             self.assertFalse(self.ok("stripe", {"password": PW}, "DELETE", self.me)["connected"])
             self.assertTrue(off.called)
-        self.assertEqual(self.put("stripe", {"steps": [3, 1, True, "2"], "open": True}).body, {"error": "Anslut Stripe först"})
+        self.assertEqual(self.put("stripe", {"steps": [3, 1, True, "2"], "open": True}).body["open"], True)
         self.assertEqual(self.ok("stripe", sid=self.me)["steps"], [1, 3])
         self.assertEqual(self.put("stripe", {"open": 0}).body["open"], False)
 

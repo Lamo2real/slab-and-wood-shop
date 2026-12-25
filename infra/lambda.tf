@@ -18,7 +18,6 @@ locals {
     SHOP_ALIASES   = local.aliases.shop
     ADMIN_ALIASES  = local.aliases.admin
     HTTPS          = "1"
-    APPROVED       = var.launch_approved ? "1" : "0"
     TABLE          = aws_dynamodb_table.main.name
     UPLOADS_BUCKET = aws_s3_bucket.uploads.id
     WORKER         = local.worker_name

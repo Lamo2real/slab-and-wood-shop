@@ -31,7 +31,6 @@ class Config:
     secure: bool
     stripe_api: str
     mail_gap: int  # milliseconds between two campaign mails
-    approved: bool
     site: str  # "shop" | "admin" | "" (local: both)
     port: int
     data_dir: str
@@ -68,7 +67,6 @@ def load(env: Mapping[str, str]) -> Config:
         secure=secure,
         stripe_api=(not secure and env.get("STRIPE_API")) or "https://api.stripe.com",  # override is for local tests only
         mail_gap=int(env.get("MAIL_GAP") or 1000),
-        approved=env.get("APPROVED", "1") == "1",  # an empty value counts as not approved
         site=site,
         port=port,
         data_dir=env.get("DATA_DIR") or str(Path(__file__).resolve().parent.parent / "data"),

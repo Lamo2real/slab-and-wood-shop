@@ -23,7 +23,7 @@ PLANK = {"id": 1, "slug": "plank", "name": "Plank", "category": "bordsplankor", 
          "published": 1, "buy_online": 1, "version": 1}
 CODE = {"id": 1, "code": "EN-GANG", "kind": "percent", "value": 10, "starts": "2020-01-01", "ends": None, "max_uses": 1,
         "used": 0, "first_order": 0, "active": 1, "subscriber_id": None, "version": 1}
-STRIPE = {"name": "stripe", "key": "x", "mode": "live", "rev": 1, "lock_until": 0, "lock_id": "", "open": 1}
+STRIPE = {"name": "stripe", "key": "x", "mode": "live", "rev": 1, "lock_until": 0, "lock_id": "", "closed": 0}
 
 
 def now() -> int:

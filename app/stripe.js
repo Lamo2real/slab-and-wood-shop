@@ -24,7 +24,7 @@ export const put = (k, v) => run('INSERT INTO settings VALUES(?,?) ON CONFLICT(k
 const key = () => { const s = S('stripe_key'); return s && open(s); };
 export const connected = () => !!S('stripe_key');
 export const live = () => S('stripe_mode') === 'live';
-export const siteOpen = () => S('site_open') === '1' && connected() && (!SECURE || live());
+export const siteOpen = () => S('site_open') !== '0';
 
 const mac = s => createHmac('sha256', MASTER).update(s).digest('base64url');
 const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };

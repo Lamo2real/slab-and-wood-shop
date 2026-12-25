@@ -44,7 +44,8 @@ def live(x) -> bool:
 
 
 def site_open(x) -> bool:
-    return bool(x.conf("stripe").get("open")) and x.cfg.approved and connected(x) and (not x.cfg.secure or live(x))
+    """Open from the start, also before Stripe is connected: then the checkout is in test mode. Only closing it in the admin app closes it."""
+    return not x.conf("stripe").get("closed")
 
 
 def status(x) -> dict:
@@ -66,21 +67,8 @@ def set_steps(x, steps: list) -> None:
 
 
 def set_open(x, on: bool) -> None:
-    s = x.store.get(*STRIPE) or {}
-    if on:
-        if not s.get("key") or (x.cfg.secure and s["mode"] != "live"):
-            raise Bad("Anslut Stripe först")
-        if not _sellable(x.store.query("PRODUCT")):
-            raise Bad("Lägg till minst en produkt med pris som finns i lager")
-        if not x.cfg.approved:
-            raise Bad("Butiken är inte godkänd för öppning än")
-        # Same rev: Stripe has not been disconnected or changed since the check above.
-        ok = x.store.write(update(*STRIPE, "SET #open = :one", "#rev = :rev", one=1, rev=s["rev"]))
-    else:
-        ok = x.store.write(update(*STRIPE, "SET #open = :zero", zero=0))
+    x.store.write(update(*STRIPE, "SET #closed = :closed", closed=0 if on else 1))
     x.forget()
-    if on and not ok:
-        raise Bad("Anslut Stripe först")
 
 
 # ---------- talking to Stripe ----------
@@ -295,7 +283,7 @@ def connect(x, key) -> None:
 def disconnect(x) -> None:
     with _locked(x, []) as (was, save):
         old = _old_key(x, was)
-        save(open=0, key="", mode="", last4="", hook_id="", hook_secret="")
+        save(closed=1, key="", mode="", last4="", hook_id="", hook_secret="")
     _leave(x, was, old)
 
 
