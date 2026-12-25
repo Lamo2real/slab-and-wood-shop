@@ -56,6 +56,12 @@ def checks(shop: str, admin: str, apis: dict[str, str], visible: bool) -> list:
         need(r.code != 503 or CLOSED in r.text, "503, but not the closed page")
         safe(r, not visible)
 
+    def odd(path: str):
+        """AWS may refuse an odd address itself, before it reaches the shop. Otherwise the shop's own page must answer."""
+        r = ask(shop, path)
+        if r.code != 400:
+            page(r, 404)
+
     def admin_page():
         r = ask(admin, "/")
         need(r.code == 200 and '<div id="app">' in r.text, f"status {r.code}")
@@ -111,8 +117,9 @@ def checks(shop: str, admin: str, apis: dict[str, str], visible: bool) -> list:
         ("form from the shop is let in", own_form),
         ("missing picture gives the shop's page", lambda: page(ask(shop, "/img/finns-inte.jpg"), 404)),
         ("missing picture in admin", no_admin_picture),
-        ("path with dots", lambda: page(ask(shop, "/%2e%2e/x"), 404)),
-        ("path with a percent sign", lambda: page(ask(shop, "/%25"), 404)),
+        ("path with dots", lambda: odd("/%2e%2e/x")),
+        ("path with a percent sign", lambda: odd("/%25")),
+        ("path with Swedish letters", lambda: page(ask(shop, "/finns-inte/b%C3%B6rd%20%C3%A5"), 404)),
         ("picture", lambda: file(shop, "/img/hero.jpg", "image/jpeg", hour, not visible)),
         ("font", lambda: file(shop, "/font/Inter.woff2", "font/woff2", hour, not visible, True)),
         ("font in admin", lambda: file(admin, "/font/Inter.woff2", "font/woff2", hour, True, True)),
