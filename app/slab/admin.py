@@ -2,6 +2,7 @@
 import json
 import re
 import secrets
+import unicodedata
 
 from slab import js, mail, market, orders, sale, stats, store, stripe, vault
 from slab.check import Bad, mail_ok, pics, text, whole
@@ -106,18 +107,37 @@ def _username(v) -> str:
 
 def _login(name: str) -> str:
     """User names and email addresses share one space, so each can belong to one account only."""
+    return "LOGIN#" + unicodedata.normalize("NFC", name).lower()
+
+
+def _old_login(name: str) -> str:
+    """The key of accounts from before capital Å, Ä and Ö were made small. New accounts never get it."""
     return "LOGIN#" + js.ascii_lower(name)
 
 
+def _owner_id(x, name: str) -> int | None:
+    """The account a name or address belongs to. The old key goes first, so an older account is never hidden by another."""
+    at = x.store.get(_old_login(name)) or x.store.get(_login(name))
+    if at or name.isascii():
+        return at and at["id"]
+    return next((u["id"] for u in x.store.query("USER") if _login(name) in (_login(u.get("username") or ""), _login(u.get("email") or ""))), None)
+
+
+def _logins(x, id: int, *names: str) -> list:
+    """Deletes the account's own keys, old and new."""
+    keys = {f(n) for n in names if n for f in (_login, _old_login)}
+    return [store.delete(k, "-") for k in sorted(keys) if (x.store.get(k) or {}).get("id") == id]
+
+
 def _find(x, name: str) -> dict | None:
-    at = x.store.get(_login(name)) if name else None
-    return at and x.store.get("USER", key(at["id"]))
+    id = _owner_id(x, name) if name else None
+    return id and x.store.get("USER", key(id))
 
 
 def _free(x, username: str, email: str, id: int = 0) -> None:
     for name, message in ((username, "Användarnamnet är upptaget"), (email, "E-postadressen används redan")):
-        at = x.store.get(_login(name)) if name else None
-        if at and at["id"] != id:
+        at = _owner_id(x, name) if name else None
+        if at and at != id:
             raise Bad(message)
 
 
@@ -178,13 +198,13 @@ def forgot_mail(x, email: str) -> None:
     mail.send(x, u["email"], "Nytt lösenord", f"Hej!\n\nVälj ett nytt lösenord för {u['username']} här:\n{url}\n\nLänken fungerar en gång och gäller i en timme. Har du inte bett om den kan du strunta i mejlet.")
 
 
-def _session(x, req: Request) -> tuple[str, dict] | None:
-    """(fingerprint, account) of a valid session. A changed password raises epoch, which ends older sessions."""
+def _session(x, req: Request) -> tuple[str, dict, int] | None:
+    """(fingerprint, account, end) of a valid session. A changed password raises epoch, which ends older sessions."""
     c = cookie(req, SID)
     sha = c and vault.sha(c)
     s = sha and x.store.get("SESSION#" + sha)
     u = s and s["expires"] > x.now() and x.store.get("USER", key(s["user_id"]))
-    return (sha, u) if u and u["epoch"] == s["epoch"] else None
+    return (sha, u, s["expires"]) if u and u["epoch"] == s["epoch"] else None
 
 
 def whoami(x, req: Request) -> dict | None:
@@ -194,6 +214,14 @@ def whoami(x, req: Request) -> dict | None:
 
 def _set_cookie(x, value: str, age: int) -> list[str]:
     return [f"sid={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={age}{'; Secure' if x.cfg.secure else ''}"]
+
+
+def _stay(x, req: Request, session: str, u: dict, ends: int) -> list[str]:
+    """Who opens the app now and then stays logged in: the 14 days start again, at most once a day."""
+    end = x.now() + 14 * DAY
+    if end - ends < DAY or not x.store.write(store.update("SESSION#" + session, "-", "SET #expires = :end, #ttl = :ttl", "#epoch = :epoch", end=end, ttl=end // 1000, epoch=u["epoch"])):
+        return []
+    return _set_cookie(x, cookie(req, SID), 14 * 86400)
 
 
 def _enter(x, u: dict) -> ApiResult:
@@ -316,8 +344,7 @@ def _new_email(x, u: dict, b: dict) -> ApiResult:
                             email=email, none="", epoch=now["epoch"], old=now["email"], sha=now["link_sha"]), *_drop_link(now)]
         if _login(email) != _login(now["email"]):
             ops.append(store.put(_login(email), "-", {"id": u["id"]}))
-            if now["email"]:
-                ops.append(store.delete(_login(now["email"]), "-"))
+            ops += _logins(x, u["id"], now["email"])
         return ops, None
     x.store.tx(fn)
     return ApiResult()
@@ -381,13 +408,31 @@ def _users(x, m: str, asked: bool, id: int, b: dict, me: dict) -> ApiResult | No
             # The check stops two people from deleting each other at the same moment, which would leave no account.
             return [store.check("USER", key(me["id"]), "attribute_exists(#pk)"),
                     store.delete("USER", key(id), "#email = :email AND #link_sha = :sha", email=u["email"], sha=u["link_sha"]),
-                    *(store.delete(_login(n), "-") for n in (u["username"], u["email"]) if n), *_drop_link(u)], None
+                    *_logins(x, id, u["username"], u["email"]), *_drop_link(u)], None
         x.store.tx(fn)
         return ApiResult()
     return None
 
 
-def _orders(x, m: str, id: int, b: dict) -> ApiResult:
+def _unpaid(x, o: dict, b: dict, u: dict) -> ApiResult:
+    """Ends an order that waits for payment. Stripe decides; staff only when Stripe has no answer left to give."""
+    if "resolve" in b:
+        if b["resolve"] not in ("paid", "unpaid"):
+            raise Bad("Ogiltig status")
+        _check_pw(x, u, b.get("password"))
+        return ApiResult({"status": stripe.resolve(x, o, b["resolve"] == "paid")["status"]})
+    try:
+        now = stripe.abandon(x, o)
+    except stripe.StripeError as e:
+        if not stripe.by_hand(x, o, e):
+            raise
+        return ApiResult({"status": o["status"], "ask": True})
+    if not now or now["status"] == orders.WAITING:
+        raise stripe.StripeError(stripe.DOWN)
+    return ApiResult({"status": now["status"]})
+
+
+def _orders(x, m: str, id: int, b: dict, u: dict) -> ApiResult:
     if m == "GET":
         try:
             stripe.sweep(x, 8.0)
@@ -398,10 +443,12 @@ def _orders(x, m: str, id: int, b: dict) -> ApiResult:
     o = x.store.get("ORDER", key(id))
     if not o or o.get("hidden"):
         raise Bad("Finns inte längre", 404)
+    if o["status"] == orders.WAITING and m == "PUT" and (b.get("status") == orders.CANCELLED or "resolve" in b):
+        return _unpaid(x, o, b, u)
     if o["status"] == orders.WAITING:
         raise Bad("Kunden betalar just nu. Vänta tills betalningen är klar.")
     if m == "PUT":
-        orders.set_status(x, id, b.get("status"))
+        orders.set_status(x, id, b.get("status"), b.get("was"))
     if m == "DELETE":
         orders.remove(x, id)
     return ApiResult()
@@ -499,10 +546,10 @@ def _route(x, req: Request, path: str, b: dict) -> ApiResult:
     found = _session(x, req)
     if not found:
         raise Bad("Logga in igen", 401)
-    session, u = found
+    session, u, ends = found
     me = {"id": u["id"], "username": u["username"]}
     if path == "me":
-        return ApiResult(me)
+        return ApiResult(me, cookies=_stay(x, req, session, u, ends))
     if path == "logout" and m == "POST":
         x.store.write(store.delete("SESSION#" + session, "-"))
         return ApiResult(cookies=_set_cookie(x, "", 0))
@@ -525,7 +572,7 @@ def _route(x, req: Request, path: str, b: dict) -> ApiResult:
         if r := _users(x, m, n == n and n != 0, id, b, me):
             return r
     if t == "orders":
-        return _orders(x, m, id, b)
+        return _orders(x, m, id, b, u)
     if t == "stats" and m == "GET":
         if ids and not stats.valid(ids, js.today(x.now())):
             raise Bad("Välj en månad eller period")

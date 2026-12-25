@@ -19,13 +19,15 @@ from slab.check import Bad
 from slab.conf import log
 from slab.orders import STRIPE, WAITING
 from slab.store import Busy, update
-from slab.vault import same
+from slab.vault import gone, same
 
 DOWN = "Stripe svarar inte just nu. Försök igen om en stund."
 PAYING = "En kund betalar just nu. Försök igen om en halvtimme."
+STUCK = "En gammal beställning väntar på svar från Stripe. Avsluta den under Beställningar först."
 EVENTS = ("checkout.session.completed", "checkout.session.async_payment_succeeded",
           "checkout.session.async_payment_failed", "checkout.session.expired")
 UNSURE = (401, 403, 409, 429)  # Stripe refused to answer, so nothing is known about the payment
+NEVER = (401, 403, 404)        # and this will not change by itself: the key is dead, or belongs to another account
 
 
 class StripeError(Exception):
@@ -133,7 +135,7 @@ def _open(x, sealed: str) -> str:
         return x.vault.open(sealed)
     except Exception as e:  # the vault is a service too, and it can be away
         log("ERROR", "stripe_key_unreadable", error=type(e).__name__)
-        raise StripeError(DOWN) from None
+        raise (StripeError("Stripe känner inte igen nyckeln. Kopiera den igen.", 401) if gone(e) else StripeError(DOWN)) from None
 
 
 def _key(x) -> str:
@@ -188,7 +190,7 @@ def _locked(x, undo: list, safe=lambda was, waiting: False):
     try:
         waiting = orders.pending(x)  # read after the lock, so nobody can slip in between
         if waiting and not safe(was, waiting):
-            raise StripeError(PAYING)
+            raise StripeError(STUCK if all(_old(x, orders.by_id(x, w["id"])) for w in waiting) else PAYING)
         yield was, save
     except Exception as why:
         try:
@@ -232,15 +234,15 @@ def _takes_over(x, was: dict, k: str, waiting: list[dict]) -> bool:
         return False  # an order without a page ends by itself, see settle
     pages = [o["session"] for o in rows]
 
-    def answer(key: str, page: str) -> int:
+    def answer(key: str | None, page: str) -> int:
         try:
-            _call(x, "GET", "checkout/sessions/" + page, k=key)
+            _call(x, "GET", "checkout/sessions/" + page, k=key or _open(x, was["key"]))
             return 200
         except StripeError as e:
             if e.status is None:
                 raise
             return e.status
-    return answer(_open(x, was["key"]), pages[0]) == 401 and all(answer(k, p) == 200 for p in pages)
+    return answer(None, pages[0]) == 401 and all(answer(k, p) == 200 for p in pages)
 
 
 def connect(x, key) -> None:
@@ -330,11 +332,56 @@ def settle(x, o, failed=False) -> dict:
 
 
 def abandon(x, o) -> dict:
+    if o and o["status"] == WAITING and not o["session"]:
+        o = settle(x, o)  # Stripe may have made the page although its answer was lost
     if not o or o["status"] != WAITING:
         return o
-    if o["session"]:
-        _try(x, "POST", f"checkout/sessions/{o['session']}/expire")  # fails if just paid; settle finds out
+    _try(x, "POST", f"checkout/sessions/{o['session']}/expire")  # fails if just paid; settle finds out
     return settle(x, o)
+
+
+def resume(x, o, keep: bool) -> tuple[dict | None, str]:
+    """The customer is back at an order that waits for payment. keep: with the same details, so on to the same payment page.
+    Otherwise the page is closed. Gives the order as it is now, and the address of the page if it can still be paid."""
+    until = time.monotonic() + min(8, x.left() - 3)
+    while True:
+        try:
+            if not keep:
+                return abandon(x, o), ""
+            o = settle(x, o)
+            s = pay_page(x, o) if o and o["status"] == WAITING else {}
+            return o, s["url"] if s.get("status") == "open" else ""
+        except StripeError as e:
+            if e.status != 409 or time.monotonic() > until:
+                raise
+        time.sleep(.5)  # a double click: Stripe is still making the page for the first one
+        o = orders.by_id(x, o["id"])
+
+
+def _old(x, o) -> bool:
+    """An hour after its page closed. Nobody can be paying any more."""
+    return bool(o) and x.now() > (o["expires"] + 3600) * 1000
+
+
+def by_hand(x, o, e: StripeError) -> bool:
+    """May staff decide themselves? Only when Stripe can never tell if this order is paid."""
+    return _old(x, o) and e.status in NEVER
+
+
+def resolve(x, o, paid: bool) -> dict:
+    """What staff found out themselves at Stripe. Stripe is asked once more first, and its own word wins."""
+    try:
+        o = settle(x, o)
+        if o and o["status"] == WAITING:
+            raise StripeError(DOWN)
+    except StripeError as e:
+        if not by_hand(x, o, e):
+            raise
+        o = (orders.mark_paid if paid else orders.release)(x, o)
+        log("INFO", "resolved_by_hand", ref=o and o["ref"], paid=paid)
+    if not o or o["status"] == WAITING or bool(o["paid"]) != paid:
+        raise Bad("Beställningen är redan avslutad. Ladda om sidan.", 409)
+    return o
 
 
 def webhook(x, raw: bytes, header: str | None) -> int:

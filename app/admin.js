@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mailReady, sendMail } from './mail.js';
-import { status, connect, disconnect, StripeError, put, SHOP_URL, ticket, sweep, ADMIN_URL, LOCAL } from './stripe.js';
+import { status, connect, disconnect, StripeError, put, SHOP_URL, ticket, sweep, ADMIN_URL, LOCAL, abandon, byHand, resolve } from './stripe.js';
 import { Bad, str, int, pics, mailOk } from './check.js';
 import { manage, pump } from './market.js';
 import { valid, report } from './stats.js';
@@ -34,7 +34,9 @@ const pw = p => { if (typeof p !== 'string' || p.length < 10 || p.length > 200) 
 // First start: nobody has an account. On a real domain the one-time link in setup-link.txt is needed, so a stranger can't claim the shop.
 const SETUP = join(DATA, 'setup-link.txt'), fresh = () => !get('SELECT 1 FROM users');
 if (fresh() && !LOCAL) { const c = randomBytes(24).toString('base64url'); put('setup_code', sha(c)); writeFileSync(SETUP, `${ADMIN_URL}/#/start/${c}\n`, { mode: 0o600 }); console.log('Öppna länken i ' + SETUP + ' för att skapa första kontot'); }
-const free = (username, email, id = 0) => { if (username && get('SELECT 1 FROM users WHERE username IN (?,?) AND id<>?', username, email, id)) throw new Bad('Användarnamnet är upptaget'); if (get('SELECT 1 FROM users WHERE (lower(email)=? OR username=?) AND id<>?', email, email, id)) throw new Bad('E-postadressen används redan'); };
+// SQLite only knows A to Z as capital and small, so names with Å, Ä and Ö are compared here.
+const low = s => s.normalize('NFC').toLowerCase(), named = name => all('SELECT * FROM users').find(u => [u.username, u.email].some(n => low(n) === low(name)));
+const free = (username, email, id = 0) => { if (username && (get('SELECT 1 FROM users WHERE username IN (?,?) AND id<>?', username, email, id) || named(username))) throw new Bad('Användarnamnet är upptaget'); if (get('SELECT 1 FROM users WHERE (lower(email)=? OR username=?) AND id<>?', email, email, id)) throw new Bad('E-postadressen används redan'); };
 const uname = v => { const s = str(v, 'Användarnamnet', 60, 1); if (s.includes('@')) throw new Bad('Användarnamnet får inte innehålla @'); return s; };
 // Only a fingerprint of the link is stored. A new link replaces older ones, and it works once.
 const link = (id, ms) => { const t = randomBytes(32).toString('base64url'); tx(() => { run('DELETE FROM links WHERE user_id=? OR expires<?', id, Date.now()); insert('links', { token: sha(t), user_id: id, expires: Date.now() + ms }); }); return `${ADMIN_URL}/#/losenord/${t}`; };
@@ -68,7 +70,7 @@ async function route(req, path, b, secure) {
     tx(() => { run('UPDATE users SET pass=? WHERE id=?', p, u.id); run('DELETE FROM links WHERE user_id=?', u.id); run('DELETE FROM sessions WHERE user_id=?', u.id); }); tries.delete('u' + u.id); return enter(u);
   }
   if (path === 'login' && m === 'POST') {
-    const name = String(b.username ?? '').trim().slice(0, 200), u = get("SELECT * FROM users WHERE username=? OR (email<>'' AND lower(email)=lower(?))", name, name), key = u ? 'u' + u.id : 'n' + name.toLowerCase(), now = Date.now(); let t = tries.get(key);
+    const name = String(b.username ?? '').trim().slice(0, 200), u = get("SELECT * FROM users WHERE username=? OR (email<>'' AND lower(email)=lower(?))", name, name) || (name ? named(name) : undefined), key = u ? 'u' + u.id : 'n' + name.toLowerCase(), now = Date.now(); let t = tries.get(key);
     if (t && now > t.until) { tries.delete(key); t = null; }
     if (t?.n >= 5) throw new Bad('För många försök. Vänta 15 minuter.', 429);
     const ok = verify(String(b.password ?? '').slice(0, 200), u?.pass || DUMMY) && u;
@@ -76,7 +78,10 @@ async function route(req, path, b, secure) {
     tries.delete(key); return enter(u);
   }
   const me = whoami(req); if (!me) throw new Bad('Logga in igen', 401);
-  if (path === 'me') return { body: me };
+  if (path === 'me') { // who opens the app now and then stays logged in: the 14 days start again, at most once a day
+    const end = Date.now() + 14 * DAY, more = run('UPDATE sessions SET expires=? WHERE token=? AND expires<=?', end, sha(cookie(req)), end - DAY).changes;
+    return { body: me, headers: more ? set(cookie(req), 14 * 86400) : {} };
+  }
   if (path === 'logout' && m === 'POST') { run('DELETE FROM sessions WHERE token=?', sha(cookie(req))); return { headers: set('', 0) }; }
   if (path === 'password' && m === 'POST') {
     checkPw(me, b.old);
@@ -109,11 +114,18 @@ async function route(req, path, b, secure) {
     if (m === 'DELETE') { if (id === me.id) throw new Bad('Du kan inte ta bort ditt eget konto'); run('DELETE FROM users WHERE id=?', id); return {}; }
   }
   if (t === 'orders') {
-    if (m === 'GET') { await sweep().catch(() => {}); return { body: all('SELECT id,ref,kind,created,product_name,amount,store,pay,name,phone,city,email,message,status,test,paid,rea,discount,discount_code FROM orders WHERE hidden=0 ORDER BY id DESC LIMIT 500') }; }
+    if (m === 'GET') { await sweep().catch(() => {}); return { body: all('SELECT id,ref,kind,created,product_name,amount,store,pay,name,phone,city,email,message,expires,status,test,paid,rea,discount,discount_code FROM orders WHERE hidden=0 ORDER BY id DESC LIMIT 500') }; }
     const o = get('SELECT * FROM orders WHERE id=? AND hidden=0', id); if (!o) throw new Bad('Finns inte längre', 404);
+    if (o.status === 'Väntar på betalning' && m === 'PUT' && (b.status === 'Avbruten' || 'resolve' in b)) { // Stripe decides; staff only when Stripe has no answer left to give
+      if ('resolve' in b) { if (!['paid', 'unpaid'].includes(b.resolve)) throw new Bad('Ogiltig status'); checkPw(me, b.password); return { body: { status: (await resolve(o, b.resolve === 'paid')).status } }; }
+      let now; try { now = await abandon(o); } catch (e) { if (!byHand(o, e)) throw e; return { body: { status: o.status, ask: true } }; }
+      if (!now || now.status === o.status) throw new StripeError('Stripe svarar inte just nu. Försök igen om en stund.');
+      return { body: { status: now.status } };
+    }
     if (o.status === 'Väntar på betalning') throw new Bad('Kunden betalar just nu. Vänta tills betalningen är klar.');
     if (m === 'PUT') tx(() => {
       const S = o.kind === 'order' ? ['Ny', 'Klar att hämta', 'Hämtad', 'Avbruten'] : ['Ny', 'Besvarad']; if (!S.includes(b.status)) throw new Bad('Ogiltig status');
+      if (b.was != null && ![b.was, b.status].includes(o.status)) throw new Bad('Någon annan har ändrat detta. Ladda om och försök igen.', 409);
       if (o.kind === 'order' && !o.test && (o.status === 'Avbruten') !== (b.status === 'Avbruten')) { // cancelling returns the item to stock, undoing takes it back
         const back = b.status === 'Avbruten', r = run(`UPDATE products SET stock=stock${back ? '+1' : '-1'},version=version+1 WHERE id=?${back ? '' : ' AND stock>0'}`, o.product_id ?? -1);
         if (!back && !r.changes) throw new Bad('Produkten finns inte längre i lager');
@@ -122,7 +134,7 @@ async function route(req, path, b, secure) {
       run('UPDATE orders SET status=? WHERE id=?', b.status, id);
     });
     if (m === 'DELETE') { if (o.kind === 'order' && !['Hämtad', 'Avbruten'].includes(o.status)) throw new Bad('Avsluta eller avbryt beställningen först'); 
-      if (o.kind === 'order' && o.paid && !o.test) run("UPDATE orders SET name='',phone='',email='',message='',token='',session='',hidden=1,city=CASE WHEN city GLOB '*[0-9,]*' THEN '' ELSE city END WHERE id=?", id); // the sale stays in the statistics, the customer does not
+      if (o.kind === 'order' && o.paid && !o.test) run("UPDATE orders SET name='',phone='',email='',message='',token='',session='',browser='',hidden=1,city=CASE WHEN city GLOB '*[0-9,]*' THEN '' ELSE city END WHERE id=?", id); // the sale stays in the statistics, the customer does not
       else run('DELETE FROM orders WHERE id=?', id);
     }
     return {};

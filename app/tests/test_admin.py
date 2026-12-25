@@ -135,6 +135,20 @@ class Sessions(Case):
         self.t += 14 * admin.DAY
         self.no(401, "Logga in igen", "me", sid=sid)
 
+    def test_opening_the_app_renews_the_session(self):
+        sid = self.account()
+        self.t += admin.DAY - 1
+        self.assertEqual(self.call("me", sid=sid).cookies, [])
+        for _ in range(4):  # 40 days in all
+            self.t += 10 * admin.DAY
+            self.assertEqual(self.call("me", sid=sid).cookies, [sid + "; HttpOnly; SameSite=Strict; Path=/; Max-Age=1209600"])
+        self.assertEqual(self.x.store.get("SESSION#" + vault.sha(sid[4:]))["expires"], self.t + 14 * admin.DAY)
+        self.ok("logout", {}, sid=sid)
+        self.no(401, "Logga in igen", "me", sid=sid)
+        sid = self.sid(self.login())
+        self.t += 14 * admin.DAY
+        self.no(401, "Logga in igen", "me", sid=sid)
+
     def test_lockout_and_reset_opens_it(self):
         sid = self.account()
         token = self.link("bo", sid)
@@ -268,6 +282,37 @@ class Users(Case):
         self.assertEqual(self.login("bo").code, 401)
         self.link("bo", sid)  # name and address are free again
 
+    def test_capital_letters_with_dots_and_rings(self):
+        sid = self.account()
+        self.ok("reset", {"token": self.link("Åsa", sid), "password": PW})
+        for name in ("Åsa", "åsa", "ÅSA", "A\u030asa"):
+            self.assertEqual(self.login(name).code, 200, name)
+        self.no(400, "Användarnamnet är upptaget", "users", {"username": "åsa", "email": "x@example.test"}, sid=sid)
+        self.ok("users/2", method="DELETE", sid=sid)
+        self.assertEqual(self.login("åsa").code, 401)
+        self.link("åsa", sid)  # the name is free again
+
+    def test_older_accounts_with_capital_letters(self):
+        sid = self.account()
+
+        def older(name):  # an account under the key it had before
+            self.link("bo", sid)
+            id = self.x.store.get("LOGIN#bo")["id"]
+            self.x.store.write(store.delete("LOGIN#bo", "-"))
+            self.x.store.write(put("LOGIN#" + name, "-", {"id": id}))
+            self.x.store.write(store.delete("LOGIN#bo@example.test", "-"))
+            self.x.store.write(store.update("USER", key(id), "SET #username = :name, #email = :none, #pass = :pw", name=name, none="", pw=vault.hash_pw(PW)))
+            return id
+        big = older("Örjan")
+        for name in ("Örjan", "örjan"):
+            self.assertEqual(self.login(name).body["id"], big, name)
+        self.no(400, "Användarnamnet är upptaget", "users", {"username": "örjan", "email": "x@example.test"}, sid=sid)
+        small = older("örjan")  # both spellings could be accounts of their own
+        self.assertEqual([self.login(n).body["id"] for n in ("Örjan", "örjan")], [big, small])
+        self.ok(f"users/{big}", method="DELETE", sid=sid)
+        self.assertIsNone(self.x.store.get("LOGIN#Örjan"))
+        self.assertEqual(self.login("örjan").body["id"], small)  # the other account keeps its name
+
     def test_two_who_delete_each_other(self):
         anna = self.account()
         bo = self.sid(self.call("reset", {"token": self.link("bo", anna), "password": PW}))
@@ -329,6 +374,10 @@ class Shop(Case):
                 ({"sort": ""}, "Ordningen måste vara ett heltal, 0 eller mer"), ({"images": ["/etc/passwd"]}, "Ogiltig bild")]:
             with self.subTest(change):
                 self.no(400, error, "products", {**PRODUCT, **change}, sid=self.me)
+
+    def test_a_price_with_a_thousands_point(self):
+        self.assertEqual(self.ok("products", {**PRODUCT, "price": "12.000"}, sid=self.me)["price"], 12000)
+        self.no(400, "Priset måste vara ett heltal, 0 eller mer", "products", {**PRODUCT, "price": "12.00"}, sid=self.me)
 
     def test_product_life(self):
         r = self.ok("products", {**PRODUCT, "name": "Éken å äö!"}, sid=self.me)
@@ -430,6 +479,49 @@ class Shop(Case):
         self.ok("orders/1", method="DELETE", sid=self.me)
         self.no(404, "Finns inte längre", "orders/1", method="DELETE", sid=self.me)
         self.assertEqual(self.ok("stats", sid=self.me)["total"], 100)  # the sale is still counted
+
+    def test_staff_end_a_waiting_order(self):
+        s, wait = admin.stripe, "Väntar på betalning"
+        self.order(3, status=wait, paid=0, expires=self.t // 1000 + 900)
+        row = next(o for o in self.ok("orders", sid=self.me) if o["id"] == 3)
+        self.assertEqual(row["expires"], self.t // 1000 + 900)
+        self.no(401, "Logga in igen", "orders/3", {"status": "Avbruten"}, "PUT")
+        end = lambda b={"status": "Avbruten"}: self.put("orders/3", b)
+        for answer, code, body in (({"status": "Avbruten"}, 200, {"status": "Avbruten"}), ({"status": "Ny"}, 200, {"status": "Ny"}),
+                                   ({"status": wait}, 400, {"error": s.DOWN})):
+            with mock.patch.object(s, "abandon", return_value=answer):
+                self.assertEqual((end().code, end().body), (code, body))
+        with mock.patch.object(s, "abandon", side_effect=s.StripeError("Nej", 401)):
+            self.assertEqual((end().code, end().body), (400, {"error": "Nej"}))
+            self.order_expires(3, self.t // 1000 - 3700)
+            self.assertEqual(end().body, {"status": wait, "ask": True})
+        with mock.patch.object(s, "settle", side_effect=s.StripeError("Nej", 401)):
+            self.assertEqual(end({"resolve": "unpaid", "password": "fel"}).body, {"error": "Lösenordet stämmer inte"})
+            self.assertEqual(end({"resolve": "x", "password": PW}).body, {"error": "Ogiltig status"})
+            self.assertEqual(self.x.store.get("ORDER", key(3))["status"], wait)
+            self.assertEqual(end({"resolve": "paid", "password": PW}).body, {"status": "Ny"})
+        self.assertEqual(self.x.store.get("ORDER", key(3))["paid"], 1)
+
+    def order_expires(self, id, at): self.x.store.write(store.update("ORDER", key(id), "SET #expires = :at", at=at))
+
+    def test_two_people_and_one_order(self):
+        self.order(1, status="Avbruten")
+        r = self.put("orders/1", {"status": "Klar att hämta", "was": "Ny"})
+        self.assertEqual((r.code, r.body), (409, {"error": admin.TAKEN}))
+        self.assertEqual(self.x.store.get("ORDER", key(1))["status"], "Avbruten")
+
+    def test_an_old_screen_cannot_cancel_a_paid_order(self):
+        self.order(1, paid=1)  # paid after the screen was opened
+        stock = self.x.store.get("PRODUCT", key(1))["stock"]
+        r = self.put("orders/1", {"status": "Avbruten", "was": "Väntar på betalning"})
+        self.assertEqual((r.code, r.body), (409, {"error": admin.TAKEN}))
+        o = self.x.store.get("ORDER", key(1))
+        self.assertEqual((o["status"], o["paid"], self.x.store.get("PRODUCT", key(1))["stock"]), ("Ny", 1, stock))
+        app = (Path(__file__).resolve().parents[1] / "admin/app.js").read_text("utf-8")
+        sent = re.findall(r"put\(\{ status: [^}]*\}\)", app)  # every button must say which status the screen showed
+        self.assertEqual(len(sent), 2)
+        for s in sent:
+            self.assertIn("was: o.status", s)
 
     def test_stats(self):
         month = js.today(self.t)[:7]

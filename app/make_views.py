@@ -10,7 +10,7 @@ def cut(x,a,b,new):
     i=x.index(a); j=x.index(b,i); return x[:i]+new+x[j:]
 def swap(x,a,new):
     assert a in x, a[:80]; return x.replace(a,new)
-FORM='''{{FORMMSG}}<form method="post" action="/fraga"><input type="hidden" name="produkt" value="{{ASKID}}"><div class="hp" aria-hidden="true"><label>Lämna tomt<input name="webb" tabindex="-1" autocomplete="off"></label></div><div class="g2 one" style="gap:20px"><label class="fld"><span>Namn</span><input name="namn" required maxlength="100" autocomplete="name"></label><label class="fld"><span>E-post</span><input type="email" name="epost" required maxlength="200" autocomplete="email"></label></div><label class="fld ta" style="margin:20px 0"><span>Meddelande</span><textarea name="meddelande" required maxlength="3000">{{ASKTEXT}}</textarea></label><button class="btn">Skicka</button></form>'''
+FORM='''{{FORMMSG}}<form method="post" action="/fraga#svar"><input type="hidden" name="produkt" value="{{ASKID}}"><div class="hp" aria-hidden="true"><label>Lämna tomt<input name="webb" tabindex="-1" autocomplete="off"></label></div><div class="g2 one" style="gap:20px"><label class="fld"><span>Namn</span><input name="namn" value="{{ASKNAME}}" required maxlength="100" autocomplete="name"></label><label class="fld"><span>E-post</span><input type="email" name="epost" value="{{ASKMAIL}}" required maxlength="200" autocomplete="email"></label></div><label class="fld ta" style="margin:20px 0"><span>Meddelande</span><textarea name="meddelande" required maxlength="3000">{{ASKTEXT}}</textarea></label><button class="btn">Skicka</button></form>'''
 V={k:b for k,(t,b) in PG.items() if k!='produkt'}
 x=V['index']
 x=cut(x,'<div class="g3 one"><div class="card buy',"</section>",'{{FEATURED}}')
@@ -19,6 +19,7 @@ TW='<div class="twigs" aria-hidden="true"><svg class="twig" viewBox="0 0 210 44"
 i=x.index('<section class="sec"><div class="head"><h2 class="d">Byggt av våra kunder'); j=x.index('</section>',i)+10
 x=x[:i]+TW+'<section class="sec">'+head('Hemma hos våra kunder','Hela kundgalleriet','kundgalleri.html')+'<div class="home">'+''.join(f'<figure>{n["img"](a,c)}<figcaption>{b}</figcaption></figure>' for a,b,c in [('g-room','Matsson Marnell','Soffbord i ett ljust vardagsrum'),('g-interior','Matsson Marnell','Bord och pallar i massivt trä'),('g-burltable','Lucas Johansson','Bord i Mappa Burl')])+'</div></section>'+x[j:]
 x=swap(x,'Ett matbord som ingen annan har','Plankor till ditt matbord'); x=swap(x,'Välj en unik planka i ek eller valnöt. Köp den här och hämta i butik.','{{HEROPRICE}}'); x=swap(x,'<p class="mut">{{HEROPRICE}}</p>','')
+x=swap(x,'Hämta i Stockholm, Göteborg eller Halmstad.','Hämta i {{PICKUP}}.')
 V['index']=x
 x=V['bordsplankor']; x=cut(x,'<div class="chips scroll"','<div class="g3">','{{CHIPS}}'); i=x.index('<div class="g3">'); V['bordsplankor']=x[:i]+'{{PLANKS}}</section>'
 x=V['mobler']; V['mobler']=x[:x.index('<section class="pad">')]+'{{FURNITURE}}{{TOPS}}'
@@ -34,10 +35,15 @@ def web(h):
     h=re.sub(r'href="([a-zåäö0-9-]+)\.html(#[^"]*)?"',lambda m:f'href="/{"" if m[1]=="index" else m[1]}{m[2] or ""}"',h)
     return h.replace('"img/','"/img/').replace('href="style.css"','href="/style.css"')
 note=hdr('index'); a=note.index('<div class="note">'); NOTE=note[a:note.index('</div>',a)+6]
+FT=swap(FT,'<li>Stockholm, Länna</li><li>Göteborg, Mölnlycke</li><li>Halmstad</li><li>Nävekvarn, lager</li>','{{SHOPS}}')
+def meta(t,b): # what a shared link shows; the text is the page's own first lines
+    d=re.sub('<[^>]+>','',re.search('<p class="lead[^>]*>(.*?)</p>',b)[1])
+    return f'<meta name="description" content="{d}"><meta property="og:title" content="{n["e"](t)}"><meta property="og:description" content="{d}"><meta property="og:image" content="{{{{BASE}}}}/img/hero.jpg">'
+META={k:meta('Näfveqvarns Slab & Wood Shop' if k=='index' else names[k],PG[k][1]) for k in V if k!='tom'}
 for k,b in V.items():
     b=b.replace(n['stores'](),'{{STORES}}').replace(n['FORM'],FORM)
     cur='produkt' if k=='tom' else k
-    h=doc('{{TITLE}}' if k=='tom' else names[k], hdr(cur).replace(NOTE,'{{NOTICE}}')+'<main>'+b+'</main>'+FT)
+    h=doc('{{TITLE}}' if k=='tom' else names[k], hdr(cur).replace(NOTE,'{{NOTICE}}')+'<main>'+b+'</main>'+FT).replace('<link rel',META.get(k,'{{META}}')+'<link rel',1)
     open(f'{HERE}/views/{k}.html','w').write(web(h))
 m=doc('Meny',hdr('',True).replace(NOTE,'{{NOTICE}}').replace(f'Stäng {n["P"]}','Stäng <i class="plus minus"></i>')+n['MM'])
 for (k,t,_) in n['SUB']: m=m.replace(f'<a href="#">{n["e"](t)}<span>',f'<a href="{k.replace("#",".html#") if "#" in k else k+".html"}">{n["e"](t)}<span>')
@@ -65,7 +71,7 @@ if '--seed' in sys.argv:
     num=lambda s:int(re.sub(r'\D','',s))
     W=['Ek','Valnöt','Valnöt','Alm','Mappa Burl']; T=['Två ekplankor ur samma stock. Lagda sida vid sida speglar de varandra och blir en hel bordsskiva med naturlig kant.','Två plankor i amerikansk valnöt som läggs sida vid sida, så att mönstret speglas.','Två plankor i europeisk valnöt som läggs sida vid sida, så att mönstret speglas.','En skiva sågad tvärs över stammen, med alla årsringar synliga.','En skiva sågad tvärs över stammen, med livlig teckning i virket.']
     for i,(im,nm,sz,pr) in enumerate(n['PLK']): add(n['e'](nm).lower().replace(' ','-').replace('ö','o').replace('å','a').replace('ä','a'),nm,'bordsplankor',W[i],sz,n['FIT'][i],T[i],num(pr),'','Priset gäller hela paret' if i<3 else 'Priset gäller en trissa',1,[('Kant','Okantad')],[im])
-    add('breda-ekplankor','Breda ekplankor','bordsplankor','Ek','300 × 50+ × 5 cm','Säljs per styck efter klass','Okantad europeisk ek. Välj två plankor ur samma stock för ett bookmatchat par.',None,'2 500–4 500 kr st','',0,[('Klass 1','4 500 kr'),('Klass 2','3 500 kr'),('Klass 3','2 500 kr'),('Tillägg för bookmatchat par','2 000 kr')],['krister-slabs'])
+    add('breda-ekplankor','Breda ekplankor','bordsplankor','Ek','300 × 50+ × 5 cm','Säljs per styck efter klass','Okantad europeisk ek. Välj två plankor ur samma stock för ett bookmatchat par. Priserna är ex moms.',None,'2 500–4 500 kr st ex moms','',0,[('Klass 1','4 500 kr'),('Klass 2','3 500 kr'),('Klass 3','2 500 kr'),('Tillägg för bookmatchat par','2 000 kr')],['krister-slabs'])
     add('soffbord-turkisk-valnot','Soffbord i turkisk valnöt','mobler','Valnöt','170 × 90 × 47 cm','','Underrede av 5 300 år gammal svart ek',25000,images=['m1a','m1b'])
     add('soffbord-europeisk-valnot','Soffbord i europeisk valnöt','mobler','Valnöt','135 × 62 × 57 cm','','Skiva med naturlig kant',20000,images=['m2a','m2b'])
     add('bordsskiva-amerikansk-valnot','Bordsskiva i amerikansk valnöt','bordsskivor','Valnöt','250 × 90 × 4 cm','','Slipad och behandlad med hårdvaxolja i tre omgångar.',None,'15 000 kr ex moms',online=0,images=['top-walnut'])

@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import './tests/admin_page.test.js'; // the admin app's pages, on a pretend browser
 
 const PY = process.env.PYTHON || 'python3', HERE = import.meta.dirname;
 // Runs Python in the app folder and gives back what it printed.
@@ -48,7 +49,7 @@ before(async () => {
 });
 after(() => { child.kill(); stripe.close(); stripe.closeAllConnections(); rmSync(D, { recursive: true }); });
 
-test('shop is open before anything is set up', async () => { for (const p of ['/', '/bordsplankor', '/kassa/bookmatch-ek']) { const r = await page(p); assert.equal(r.code, 200); assert.doesNotMatch(r.t, /Vi öppnar snart/); } assert.match((await page('/kassa/bookmatch-ek')).t, /Inga pengar dras/); });
+test('shop is open before anything is set up', async () => { for (const p of ['/', '/bordsplankor', '/kassa/bookmatch-ek']) { const r = await page(p); assert.equal(r.code, 200); assert.doesNotMatch(r.t, /Webbshoppen är stängd just nu/); } assert.match((await page('/kassa/bookmatch-ek')).t, /Inga pengar dras/); });
 test('admin and shop are separate addresses', async () => {
   assert.equal((await req(SHOP, '/api/me')).code, 404); assert.equal((await req('evil.example', '/')).code, 421);
   for (const p of ['products', 'orders', 'stripe', 'users', 'settings']) assert.equal((await api(p)).code, 401, p);
@@ -77,6 +78,21 @@ test('product create, edit, hide, delete', async () => {
   const hid = (await api('products/' + c.id, 'PUT', { ...u.j, published: 0 })).j; assert.equal((await page('/produkt/' + c.slug)).code, 404); assert.equal(hid.published, 0);
   assert.equal((await api('products/' + c.id, 'DELETE')).code, 200); assert.equal((await api('products/' + c.id, 'DELETE')).code, 404);
 });
+test('the admin app reads prices the way people write them', async () => {
+  const src = readFileSync(join(HERE, 'admin/app.js'), 'utf8'), tidy = Function(src.match(/^const tidy = .*$/m)[0] + '\nreturn tidy;')();
+  for (const v of ['10.900', '10 900', '10\u00a0900', '10900', '10.900 kr', '10 900:-', '10900,00', '10900.00', '10.900,00', '10 900.00', ' 10 900 kr ']) assert.equal(tidy(v), '10900', v);
+  assert.equal(tidy(''), ''); assert.equal(tidy('15 %'), '15'); assert.equal(tidy('1.250.000'), '1250000');
+  const b = { name: 'Prisprov', category: 'bordsplankor', buy_online: 1, stock: 1, published: 0, specs: [], images: [] };
+  for (const v of ['12.00', '100.00', '500.00', '1.100.00', '12 00', '1.2000', '0.500', '12,000']) assert.equal((await api('products', 'POST', { ...b, price: tidy(v) })).code, 400, v);
+  assert.match(src, /b\[x\.k\] = .*x\.num \? tidy\(el\.value\)/); assert.match(src, /value: n \|\| tidy\(own\.value\) }/);
+  assert.doesNotMatch(src.match(/k: 'unit'.*$/m)[0], /På förfrågan/); // an empty price already means that
+});
+test('an old price row on request opens without its hidden amount', () => {
+  const src = readFileSync(join(HERE, 'admin/app.js'), 'utf8'), seen = {}, F = { text: (f, v) => { seen[f.k] = v; } };
+  const editor = Function('h', 'F', 'act', src.match(/^function editor\(.*?^}$/ms)[0] + '\nreturn editor;')(() => ({}), F, f => f), K = { name: () => '', f: [{ k: 'amount' }, { k: 'unit' }] };
+  editor('prices', K, { id: 1, amount: 9500, unit: 'På förfrågan' }); assert.equal(seen.amount, null);
+  editor('prices', K, { id: 1, amount: 9500, unit: 'kr st' }); assert.equal(seen.amount, 9500);
+});
 test('prices, hours, news and notices reach the shop', async () => {
   const p = (await api('prices')).j[0]; await api('prices/' + p.id, 'PUT', { ...p, amount: 98765 }); assert.match((await page('/prislista')).t, /98&nbsp;765/);
   const s = (await api('stores')).j[0]; s.hours[0] = '07–23'; assert.equal((await api('stores/' + s.id, 'PUT', s)).code, 200); assert.match((await page('/butiker')).t, /07–23/);
@@ -85,7 +101,9 @@ test('prices, hours, news and notices reach the shop', async () => {
 });
 test('image upload checks the real content', async () => { const up = b => req(ADM, '/api/upload', { method: 'POST', body: b, cookie: sid }); assert.equal((await up('<svg onload=alert(1)>')).code, 400); const r = await up(readFileSync(import.meta.dirname + '/public/img/hero.jpg')); assert.equal(r.code, 200); assert.equal((await page(r.j.url)).h['content-type'], 'image/jpeg'); });
 test('the shop can be closed and opened without Stripe', async () => {
-  assert.equal((await api('stripe', 'PUT', { open: false })).j.open, false); const r = await page('/', { cookie: '' }); assert.equal(r.code, 503); assert.match(r.t, /Vi öppnar snart/);
+  assert.equal((await api('stripe', 'PUT', { open: false })).j.open, false); const r = await page('/', { cookie: '' }); assert.equal(r.code, 503); assert.match(r.t, /Webbshoppen är stängd just nu/); const s = (await api('settings')).j;
+  assert.equal((await api('settings', 'PUT', { special_title: 'Jul & nyår', special_rows: 'Alla butiker: Stängt' })).code, 200); assert.match((await page('/', { cookie: '' })).t, /<h2 class="d">Jul &#38; nyår<\/h2>.*<li><span>Alla butiker<\/span><b class="b">Stängt<\/b><\/li>.*Besök oss/s);
+  assert.equal((await api('settings', 'PUT', { special_title: s.special_title, special_rows: s.special_rows })).code, 200);
   assert.equal((await api('stripe', 'PUT', { open: true })).j.open, true); assert.equal((await page('/', { cookie: '' })).code, 200);
 });
 test('only a restricted Stripe key is accepted', async () => {
@@ -110,11 +128,21 @@ test('cancelled and failed payments give the plank back', async () => {
   const o = (await api('orders')).j.find(x => x.ref === s.client_reference_id); assert.equal(o.status, 'Avbruten');
   fail = 1; const r = await buy('trissa-i-alm', a.price); fail = 0; assert.equal(r.code, 502); assert.match(r.t, /Inga pengar har dragits/);
 });
+test('going back or pressing twice leads to the own payment, never to somebody else\'s', async () => {
+  const s = 'bookmatch-ek', a = await product(s); assert.equal((await api('products/' + a.id, 'PUT', { ...a, stock: 1 })).code, 200);
+  const first = await page('/kassa/' + s), kop = first.h['set-cookie'].at(-1).split(';')[0], mine = { cookie: kop }; assert.match(kop, /^kop=[\w-]{32}$/);
+  const press = (o, x = {}) => page('/kassa/' + s, { method: 'POST', body: new URLSearchParams({ pris: a.price, butik: 'Stockholm', namn: 'Test Kund', telefon: '070', ort: 'Lund', epost: 'kund@example.test', ...x }).toString(), ...o });
+  const [x, y] = await Promise.all([press(mine), press(mine)]); assert.equal(x.code, 303); assert.equal(x.h.location, y.h.location); assert.match((await page('/kassa/' + s, mine)).t, /Du har redan börjat betala/);
+  assert.equal((await press({ cookie: '' })).code, 409); assert.equal((await page('/kassa/' + s, { cookie: '' })).code, 303); assert.equal((await press(mine)).h.location, x.h.location);
+  const o = (await api('orders')).j[0]; assert.equal(o.status, 'Väntar på betalning'); assert.ok(o.expires > Date.now() / 1000 && !('browser' in o)); assert.equal((await api('orders/' + o.id, 'PUT', { status: 'Avbruten' })).j.status, 'Avbruten'); assert.equal((await product(s)).stock, 1); assert.equal(lastSes().status, 'expired');
+  const b = await product(s); await api('products/' + b.id, 'PUT', { ...b, stock: a.stock });
+});
 test('questions and hidden trap field', async () => { const q = x => page('/fraga', { method: 'POST', body: new URLSearchParams({ namn: 'A', epost: 'a@example.test', meddelande: 'Hej', ...x }).toString() }); const c = (await api('orders')).j.length; await q({ webb: 'spam' }); assert.equal((await api('orders')).j.length, c); assert.equal((await q({})).code, 303); assert.equal((await api('orders')).j.length, c + 1); assert.equal((await q({ epost: 'x' })).code, 400); });
 test('forgotten password', async () => {
-  const f = email => api('forgot', 'POST', { email }, { cookie: '' }); const a = await f('ingen@example.test'); await wait(50); assert.equal(outbox().length, 0); const b = await f('AGARE@example.test'); assert.equal(a.t, b.t); assert.equal(a.code, b.code); await wait(80); assert.equal(outbox().length, 1);
-  const tok = m => m.match(/#\/losenord\/([\w-]+)/)[1], t1 = tok(outbox()[0]); assert.ok(outbox()[0].includes(`http://${ADM}/#/losenord/`)); assert.ok(!readFileSync(join(D, 'shop.db-wal')).includes(t1));
-  await f('agare@example.test'); await wait(80); const t2 = tok(outbox()[1]), reset = (token, password) => api('reset', 'POST', { token, password }, { cookie: '' });
+  const start = outbox().length, sent = () => outbox().slice(start); // before it: mails about orders and questions
+  const f = email => api('forgot', 'POST', { email }, { cookie: '' }); const a = await f('ingen@example.test'); await wait(50); assert.equal(sent().length, 0); const b = await f('AGARE@example.test'); assert.equal(a.t, b.t); assert.equal(a.code, b.code); await wait(80); assert.equal(sent().length, 1);
+  const tok = m => m.match(/#\/losenord\/([\w-]+)/)[1], t1 = tok(sent()[0]); assert.ok(sent()[0].includes(`http://${ADM}/#/losenord/`)); assert.ok(!readFileSync(join(D, 'shop.db-wal')).includes(t1));
+  await f('agare@example.test'); await wait(80); const t2 = tok(sent()[1]), reset = (token, password) => api('reset', 'POST', { token, password }, { cookie: '' });
   assert.equal((await reset(t1, 'nytt-losenord-1')).code, 400); assert.equal((await reset(t2, 'kort')).code, 400); assert.equal((await reset('x', 'nytt-losenord-1')).code, 400);
   const r = await reset(t2, 'nytt-losenord-1'); assert.equal(r.code, 200); assert.equal((await api('me')).code, 401); assert.equal((await reset(t2, 'nytt-losenord-2')).code, 400); // old logins end, link is used up
   sid = r.h['set-cookie'][0].split(';')[0]; assert.equal((await api('me')).code, 200); assert.equal((await api('login', 'POST', { username: 'admin', password: pass })).code, 401); assert.equal((await api('login', 'POST', { username: 'agare@example.test', password: 'nytt-losenord-1' })).code, 200);

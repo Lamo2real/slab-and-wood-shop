@@ -20,6 +20,7 @@ WELCOME = {"on": 1, "kind": "percent", "value": 10, "daily": 400}
 LINKS = {"bordsplankor": ("/bordsplankor", "Se plankorna"), "mobler": ("/mobler", "Se möblerna"),
          "specialtra": ("/specialtra", "Se specialträ"), "hem": ("/", "Till butiken")}
 WHY_NEWS = "Du får det här för att du har anmält dig till vårt nyhetsbrev."
+WHY_SHOP = "Mejlet går bara till butikens egen e-post."
 SENDING, PAUSED, DRAFT, DONE = "Skickas", "Pausad", "Utkast", "Skickad"
 NO_CODE = "Rabattkoden gäller inte längre."
 RESTORED = "Databasen är återställd. En del kan redan ha fått mejlet, så kontrollera innan du fortsätter."
@@ -52,9 +53,17 @@ def off(d) -> str:
 
 
 # ---------- discounts ----------
-def quote(x, p: dict, code, email=None) -> dict:
-    """What the customer pays. Reads the store directly, because orders.reserve decides with it."""
-    code = js.cut(js.trim(js.string(code) if js.truthy(code) else "").upper(), 30)
+def _plain(code: str) -> str:
+    """HÖST15 and HOST15 are the same code."""
+    return re.sub("[ÅÄ]", "A", code).replace("Ö", "O")
+
+
+def quote(x, p: dict, code, email=None, own=None) -> dict:
+    """What the customer pays. Reads the store directly, because orders.reserve decides with it.
+
+    own: the customer's own unfinished order. A new one replaces it, so it does not count."""
+    own = own if own and not own["test"] else None  # test orders are never counted
+    code = js.cut(_plain(js.trim(js.string(code) if js.truthy(code) else "").upper()), 30)
     price = sale.cost(x, p, x.store.query("SALE"))["price"]
     none = {"total": price, "off": 0, "code": code}
     if not code:
@@ -71,9 +80,9 @@ def quote(x, p: dict, code, email=None) -> dict:
         return bad(f"Koden börjar gälla {js.sv_date(d['starts'])}.")
     if d["ends"] and d["ends"] < now:
         return bad("Koden har gått ut.")
-    if d["max_uses"] is not None and d["used"] >= d["max_uses"]:
+    if d["max_uses"] is not None and d["used"] - bool(own and (own["dpk"], own["discount_id"]) == (ref["dpk"], d["id"])) >= d["max_uses"]:
         return bad("Koden är redan använd så många gånger som den gäller.")
-    if d["first_order"] and email and (x.store.get("BUYER#" + js.ascii_lower(email)) or {}).get("n", 0) > 0:
+    if d["first_order"] and email and (x.store.get("BUYER#" + js.ascii_lower(email)) or {}).get("n", 0) - bool(own and js.ascii_lower(own["email"]) == js.ascii_lower(email)) > 0:
         return bad("Koden gäller bara ditt första köp.")
     o = price * d["value"] // 100 if d["kind"] == "percent" else d["value"]
     if price - o < 3:
@@ -94,7 +103,7 @@ def _free(x, code: str, id: int) -> None:
 
 
 def _discount(x, b: dict, id: int = 0) -> dict:
-    code = re.sub("[ÅÄ]", "A", text(b.get("code"), "Koden", 24, True).upper()).replace("Ö", "O")
+    code = _plain(text(b.get("code"), "Koden", 24, True).upper())
     if not re.fullmatch(r"[A-Z0-9-]{3,24}", code):
         raise Bad("Koden får bara ha bokstäver, siffror och bindestreck, minst 3 tecken")
     _free(x, code, id)
@@ -155,7 +164,7 @@ def letter(x, c, sub, base=None) -> tuple[str, str]:
         "subject": c["subject"], "heading": c["heading"], "body": c["body"], "image": c["image"], "discount": d,
         "button": {"t": c["button"] or ("Använd rabatten" if d else label), "url": _go(x, path, d)},
         "products": _showcase(x, d) if c["products"] else [], "address": _address(x), "why": WHY_NEWS,
-        "unsub": _unsub(x, sub) if sub else x.cfg.shop_url + "/avsluta",
+        "unsub": _unsub(x, sub) if sub else x.cfg.shop_url + "/avsluta?test",
     }, x.cfg.shop_url if base is None else base)
 
 
@@ -239,7 +248,7 @@ def confirm(x, t) -> dict | None:
         if row:
             ops.append(update("SUB", key(s["id"]), _sets(row), "#status = :was AND #discount_id = :had",
                               **row, was=s["status"], had=s["discount_id"]))
-        return ops, ({"d": d}, made)
+        return ops, ({"d": d if usable(x, d) else None}, made)     # an old code may be used or have ended
     result, made = x.store.tx(fn)
     x.forget()
     if made:
@@ -276,8 +285,39 @@ def wait_for(x, product_id, v) -> bool:
     return True
 
 
+def _order_job(x, job: dict) -> None:
+    """A paid order to the customer, and a paid order or a question to the shop. The shop's mail has no personal data."""
+    o = x.store.get("ORDER", key(job["order"]))
+    if not o or o["hidden"] or o["status"] == "Avbruten":
+        return
+    if job["kind"] != "order" and o["status"] != "Ny":     # the shop has already seen it
+        return
+    if job["kind"] == "question_shop":
+        _mail(x, mail.own(x), "Ny fråga från en kund", {
+            "heading": "Ny fråga från en kund", "image": "",
+            "body": f"Frågan gäller {o['product_name']}." if o["product_name"] else "Frågan kommer från kontaktsidan.",
+            "button": {"t": "Öppna frågan", "url": f"{x.cfg.admin_url}/#/orders/{o['id']}"}, "why": WHY_SHOP})
+        return
+    at = next((s["address"] for s in x.rows("STORE") if s["name"] == o["store"]), "")
+    facts = (f"Ordernummer: {o['ref']}\nProdukt: {o['product_name']}\nBetalt: {_kr(o['amount'])}\n"
+             f"Hämtas i: {o['store']}{', ' + at if at else ''}")
+    if job["kind"] == "order_shop":
+        _mail(x, mail.own(x), f"Ny beställning: {o['product_name']}", {
+            "heading": "Ny betald beställning", "body": facts, "image": "",
+            "button": {"t": "Öppna beställningen", "url": f"{x.cfg.admin_url}/#/orders/{o['id']}"}, "why": WHY_SHOP})
+        return
+    wait = "Vi hör av oss när allt är klart att hämta. Vänta tills dess med att åka till butiken.\n\n" if o["status"] == "Ny" else ""
+    _mail(x, o["email"], f"Din beställning {o['ref']}", {
+        "heading": "Tack för din beställning",
+        "body": f"Vi har fått din betalning.\n\n{facts}\n\n{wait}"
+                "Du har 14 dagars ångerrätt. Vill du ångra köpet eller fråga något? Ring 070-781 80 46.",
+        "why": "Du får det här för att du har handlat i vår webbutik."})
+
+
 def send_job(x, job: dict) -> None:
-    """The two mails of the sign-up. Raises MailError; does nothing if the reason for the mail is gone."""
+    """The mails about orders and the two of the sign-up. Raises MailError; does nothing if the reason for the mail is gone."""
+    if "order" in job:
+        return _order_job(x, job)
     s = x.store.get("SUB", key(job["sub"]))
     if not s:
         return
@@ -329,6 +369,11 @@ def _attempt(fn, **about) -> str:
         return "failed"
 
 
+def _closed(x) -> bool:
+    """Every link would lead to a closed shop, so the queue waits."""
+    return bool((x.store.get("SETTING", "stripe") or {}).get("closed"))
+
+
 class _Run:
     """What one run of the queue may still do."""
 
@@ -343,11 +388,15 @@ class _Run:
         if not self.first and self.gap:
             time.sleep(self.gap)
         self.first = False
+        if _closed(self.x):     # closed while the run was going
+            return False
         return time.monotonic() < self.until and self.x.left() > RESERVE
 
 
 def pump(x, until: float) -> None:
     if not mail.ready(x) and not x.cfg.local:
+        return
+    if _closed(x):
         return
     owner = secrets.token_hex(8)
     if not x.store.lease("pump", owner, 100_000):

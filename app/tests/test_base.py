@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import math
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -112,6 +113,14 @@ class Check(unittest.TestCase):
             with self.subTest(v=v):
                 self.bad("N måste vara ett heltal, 0 eller mer", check.whole, v, "N")
 
+    def test_thousands_as_people_write_them(self):
+        for v in ("12.000", "12 000", "12\u00a0000", " 12.000 "):
+            self.assertEqual(check.whole(v, "N"), 12000, v)
+        self.assertEqual(check.whole("1.250.000", "N"), 1250000)
+        for v in ("12.00", "12.0", "12 00", "12.0000", "1.2.000", "0.500", "5.", ".5", "12,000", "1.5e3"):
+            with self.subTest(v=v):
+                self.bad("N måste vara ett heltal, 0 eller mer", check.whole, v, "N")
+
     def test_pics(self):
         self.assertEqual(check.pics(["/img/a.jpg", "/uploads/a-b_1.webp"]), '["/img/a.jpg","/uploads/a-b_1.webp"]')
         self.assertEqual(check.pics([]), "[]")
@@ -145,14 +154,22 @@ class Letters(unittest.TestCase):
         self.assertEqual(letters.worth({"kind": "amount", "value": 500}), "500 kr rabatt")
         self.assertEqual(letters.terms(CODE), "Gäller till och med 31 december 2026. Kan användas en gång. Gäller ditt första köp.")
         self.assertEqual(letters.terms({"max_uses": 5}), "Gäller de 5 första köpen.")
+        self.assertEqual(letters.terms({"max_uses": 1}), "Kan bara användas en gång, först till kvarn.")
         self.assertEqual(letters.terms({}), "")
+
+    def test_outlook_never_squashes_a_picture(self):
+        html = letters.render(LETTER, "")[0]
+        for part in re.findall(r"<!--\[if mso\]>(.*?)<!\[endif\]-->", html):
+            self.assertNotIn("height=", part)
+        self.assertEqual(html.count("<!--[if mso]><img "), 2)
+        self.assertIn("mso-font-alt:'Arial'", html)
 
     def test_same_bytes_as_node(self):
         amount = dict(CODE, kind="amount", value=500, ends=None, subscriber_id=None, max_uses=5, first_order=0)
         for m, base, want in (
-            (LETTER, "https://butik.example", "4f48f7b53bbd3980bcc59b886c65bb72b15264f07f68b177fe67c1d1f664b639"),
-            (LETTER, "", "ebf506f10efb4375efd176d4a9812f464cdf83962023135c0a43f756ba73ea54"),
-            (dict(LETTER, discount=amount, products=LETTER["products"][:1]), "https://b", "ff8633de58e5cc8d6508c5a2781c6004f8166517e4991318003fc5805eb0e367"),
+            (LETTER, "https://butik.example", "8aa6b6f5bc9889ae5b8825c822bcb06d378adcd8910ab66998d8055337c4880c"),
+            (LETTER, "", "a1207ae1c2c10b8cef89672997fcf5341139559bf0e3c10af6c72f0e6d39d930"),
+            (dict(LETTER, discount=amount, products=LETTER["products"][:1]), "https://b", "4c6e309ad6715fc1303cee791aa93009c5e48355501967f3d6ae19c7e38e92d5"),
         ):
             with self.subTest(base=base):
                 self.assertEqual(hashlib.sha256(letters.render(m, base)[0].encode()).hexdigest(), want)

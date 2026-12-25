@@ -14,7 +14,7 @@ from html import unescape
 from urllib.parse import urlencode, urlsplit
 
 WAIT = 300                           # seconds: a new key and new settings take some minutes to reach all of CloudFront
-CLOSED, PAGE = "Vi öppnar snart", '<div class="page">'
+CLOSED, PAGE = "Webbshoppen är stängd just nu", '<div class="page">'
 SAFE = {"x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "same-origin"}
 
 

@@ -56,6 +56,7 @@ class Stripe:
         if who == "unknown": return err(401, "bad key")
         if who == "norights": return err(403, "no <rights>")
         if self.fail == 1: return 200, None                  # an answer that cannot be read counts as no answer
+        if self.fail == 409: self.fail = 0; return err(409, "busy")  # once: still working on the first click
         if self.fail: return err(self.fail, "down")
         m = re.fullmatch(r"/v1/checkout/sessions(?:/(\w+)(/expire)?)?", path)
         if not m: return err(404, "no")
@@ -162,9 +163,10 @@ def mask(t):
         return "<now>" if -5 < d < 900 else m[0]             # another time than now is a real difference and stays visible
     def ticket(m): return f"<now+{round((int(m[1]) / 1000 - now) / 60)}min>.<mac>"
     def expires(m): return f"expires_at=<now+{round((int(m[1]) - now) / 60)}min>"
-    for a, b in ((r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", iso), (r"(?<!\d)(\d{13})\.[\w-]{43}(?![\w-])", ticket), (r"expires_at=(\d{10})(?!\d)", expires),
+    def closes(m): return '"expires":<half an hour after the order>' if -900 < int(m[1]) - now <= 1860 else m[0]
+    for a, b in ((r'"expires":(\d{10})(?!\d)', closes), (r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", iso), (r"(?<!\d)(\d{13})\.[\w-]{43}(?![\w-])", ticket), (r"expires_at=(\d{10})(?!\d)", expires),
                  (r"NS-[0-9A-F]{8}(?![0-9A-Za-z])", "<ref>"), (r"HEJ-[A-HJ-NP-Z2-9]{8}(?![0-9A-Za-z])", "<code>"),
-                 (r"(sid=|/losenord/|/start/)[\w-]{43}(?![\w-])", r"\1<token>"), (r"(?<![0-9a-f])(?:[0-9a-f]{36}|[0-9a-f]{24})(?![0-9a-f])", "<hex>")):
+                 (r"(sid=|/losenord/|/start/)[\w-]{43}(?![\w-])", r"\1<token>"), (r"kop=[\w-]{32}(?![\w-])", "kop=<token>"), (r"(?<![0-9a-f])(?:[0-9a-f]{36}|[0-9a-f]{24})(?![0-9a-f])", "<hex>")):
         t = re.sub(a, b, t, flags=re.ASCII)
     return t
 
@@ -261,7 +263,7 @@ class Run:
             end = time.monotonic() + (15 if n else .25)
             while len(s.outbox()) < s.mails + (n or 1) and time.monotonic() < end: time.sleep(.02)
             time.sleep(.05); new = s.outbox()[s.mails:]; s.mails += len(new)
-            return Answer(len(new), {}, [], "\n=====\n".join(sorted(f.read_text() + "\n-----\n" + (h.read_text() if (h := f.with_suffix(".html")).exists() else "no html") for f in new)).encode())
+            return Answer(len(new), {}, [], "\n=====\n".join(sorted((f.read_text() + "\n-----\n" + (h.read_text() if (h := f.with_suffix(".html")).exists() else "no html") for f in new), key=mask)).encode())
         out = self.compare(f"mail: {note}", self.each(go))
         if not isinstance(out[0], Exception) and out[0].code != n: self.bad.append((note, f"expected {n} emails, the first server sent {out[0].code}"))
 
@@ -311,25 +313,25 @@ def content(r):
     for p in PAGES: r.get(p)
     for p in ("/index.html", "/kassa", "/tom", "/constructor", "/finns-inte", "/kassa/finns-inte", "/kassa/breda-ekplankor", "/produkt/finns-inte", "/produkt/Bookmatch-Ek", "/bordsplankor/", "/bordsplankor?tra=Ek", "/bordsplankor?tra=Valn%C3%B6t",
               "/bordsplankor?tra=", "/bordsplankor?tra=a+%22b%22&tra=Ek", "/kontakt?produkt=1", "/kontakt?produkt=0x2", "/kontakt?produkt=+3+", "/kontakt?produkt=1.5", "/kontakt?produkt=x", "/kontakt?skickat", "/nyhetsbrev?tack", "/nyhetsbrev?tack=1",
-              "/bekrafta", "/avsluta", "/avsluta?klart", "/avsluta?t=5.x", "/tack?o=NS-0&t=x", "/kassa-avbruten", "/?kod=ab", "/?kod=nej-1", "/kassa/bookmatch-ek"): r.get(p)
+              "/bekrafta", "/avsluta", "/avsluta?klart", "/avsluta?test", "/avsluta?t=5.x", "/tack?o=NS-0&t=x", "/kassa-avbruten", "/?kod=ab", "/?kod=nej-1", "/kassa/bookmatch-ek"): r.get(p)
     for slug in ("bookmatch-ek", "trissa-i-alm", "breda-ekplankor", "soffbord-turkisk-valnot", "bordsskiva-amerikansk-valnot", "kniv"): r.get("/produkt/" + slug)
     r.get("/", cookie=lambda s: s.pv + "; kod=NEJ"); r.step("shop", "HEAD", "/bordsplankor"); r.step("shop", "HEAD", "/finns-inte")
     for p in ("products", "prices", "stores", "posts", "orders", "stripe", "users", "settings", "sales", "stats", "stats/3m", "stats/12m", "stats/2024-02", "woods", "templates", "waits", "welcome", "subscribers", "discounts", "campaigns"): r.api(p)
     for p in ("finns-inte", "constructor", "", "stats/x", "stats/2026-13", "stats/2999-01", "stats/3m;", "products/1", "campaigns/99", "upload"): r.api(p)
     for m, p in (("PATCH", "products/1"), ("PATCH", "sales/1"), ("DELETE", "stores/1"), ("POST", "stores"), ("PUT", "products/999"), ("DELETE", "products/x"), ("PUT", "orders/9"), ("DELETE", "sales/9"), ("PUT", "discounts/9"), ("POST", "campaigns/9/send"), ("PATCH", "users/1"), ("POST", "stats"), ("PATCH", "discounts/1"), ("POST", "me")): r.api(p, m, {})
     # Products: every check, and numbers written the way JavaScript reads them
-    for x in ({"price": -1}, {"price": "1,5"}, {"price": ""}, {"price": 1.5}, {"price": 1e9}, {"stock": ""}, {"stock": None}, {"stock": 100001}, {"sort": "x"}, {"name": ""}, {"name": " \t"}, {"name": "x" * 121}, {"category": "x"}, {"category": None}, {"wood": "x" * 61}, {"soon_text": "x" * 27},
+    for x in ({"price": -1}, {"price": "1,5"}, {"price": ""}, {"price": 1.5}, {"price": "12.00"}, {"price": "12 00"}, {"price": "1.5e3"}, {"price": 1e9}, {"stock": ""}, {"stock": None}, {"stock": 100001}, {"sort": "x"}, {"name": ""}, {"name": " \t"}, {"name": "x" * 121}, {"category": "x"}, {"category": None}, {"wood": "x" * 61}, {"soon_text": "x" * 27},
               {"descr": "x" * 3001}, {"images": ["https://evil.example/a.jpg"]}, {"images": "x"}, {"images": ["/img/a.jpg\n"]}, {"images": ["/img/å.jpg"]}, {"images": ["/img/a.jpg"] * 13}, {"specs": "x"}, {"specs": [{}]}, {"specs": [{"l": "a"}]}, {"specs": [{"l": "a", "v": "b"}] * 21}):
         r.api("products", "POST", PLANK | x, note=str(x)[:40])
     r.api("products", "POST", PLANK, note="ok"); r.api("products", "POST", PLANK, note="same name")
     r.api("products", "POST", {**PLANK, "name": "Å" * 70 + " É!", "price": " 0x10 ", "stock": "1e1", "sort": True, "buy_online": "0", "published": [], "soon": 1, "wood": 12, "size": None, "fit": True, "images": [], "specs": [{"l": 5, "v": 1.0}], "extra": 1}, note="odd types")
     r.api("products", "POST", {"name": "!!!", "category": "mobler", "price": None, "price_text": "Från <5>", "stock": 0, "specs": [], "images": []}, note="few fields"); r.api("products")
     r.get("/bordsplankor"); r.get("/mobler"); r.get("/produkt/ek-script-alert-1-script-aao-o"); r.get("/produkt/produkt")
-    edit(r, "ek-script-alert-1-script-aao-o", price=6100); r.api("products/14", "PUT", {**PLANK, "version": 1}, note="old version"); r.api("products/14", "PUT", PLANK, note="no version")
+    edit(r, "ek-script-alert-1-script-aao-o", price=6100); edit(r, "ek-script-alert-1-script-aao-o", price="6.100"); edit(r, "ek-script-alert-1-script-aao-o", price="6\u00a0100"); r.api("products/14", "PUT", {**PLANK, "version": 1}, note="old version"); r.api("products/14", "PUT", PLANK, note="no version")
     r.get("/produkt/ek-script-alert-1-script-aao-o"); edit(r, "ek-script-alert-1-script-aao-o", published=0); r.get("/produkt/ek-script-alert-1-script-aao-o"); r.get("/kontakt?produkt=14")
     # Prices, shops, news, notices
     P = {"species": "Ask", "label": "Ny <rad>", "dim": "", "amount": 1234567, "unit": "kr st"}
-    for x in ({"species": ""}, {"label": "x" * 161}, {"unit": "x"}, {"amount": "a"}, {"amount": True}, {"amount": [7]}, {"amount": {}}, {"amount": None, "species": "Örtfläta"}, {"species": "Zebrano"}): r.api("prices", "POST", P | x, note=str(x)[:40])
+    for x in ({"species": ""}, {"label": "x" * 161}, {"unit": "x"}, {"amount": "a"}, {"amount": True}, {"amount": [7]}, {"amount": {}}, {"amount": None, "species": "Örtfläta"}, {"species": "Zebrano"}, {"species": "Zebrano", "unit": "På förfrågan"}): r.api("prices", "POST", P | x, note=str(x)[:40])
     r.api("prices/1", "PUT", lambda s: {**s.api("prices")[0], "amount": 98765}, note="ok"); r.api("prices/1", "PUT", P | {"version": 1}, note="old"); r.api("prices/2", "DELETE"); r.api("prices/2", "DELETE"); r.get("/prislista")
     store = lambda s: {**s.api("stores")[0], "hours": ["07–23", " <b> ", "", "", "", "", ""]}
     r.api("stores/1", "PUT", store, note="ok"); r.api("stores/1", "PUT", store, note="again"); r.api("stores/2", "PUT", {"hours": []}); r.api("stores/2", "PUT", {"name": "", "hours": [""] * 7}); r.get("/butiker")
@@ -337,7 +339,7 @@ def content(r):
     for x in ({"date": "2026-13-01"}, {"date": "x"}, {"date": None}, {"title": ""}, {"body": " "}, {}): r.api("posts", "POST", N | x, note=str(x))
     r.api("posts/6", "PUT", {**N, "title": "Ändrad", "version": "1"}); r.get("/aktuellt")
     r.api("settings", "PUT", {"notice": "Prov <rad>", "site_open": "1", "stripe_key": "x"}); r.api("settings", "PUT", {"notice": "Ny", "special_title": "x" * 101}, note="half"); r.api("settings"); r.get("/", note="notice")
-    r.api("settings", "PUT", {"special_title": "T&T", "special_text": None, "special_rows": "Utan kolon\n\nA: b: c\n :x"}); r.get("/butiker", note="special hours"); r.api("settings", "PUT", {"notice": "", "special_title": ""}); r.get("/butiker", note="no special hours")
+    r.api("settings", "PUT", {"special_title": "T&T", "special_text": None, "special_rows": "Utan kolon\n\nA: b: c\n :x\nJulafton 24/12 10:00–13:00\nLund:10:00"}); r.get("/butiker", note="special hours"); r.api("settings", "PUT", {"notice": "", "special_title": ""}); r.get("/butiker", note="no special hours")
     # Pictures: the content decides, not the name
     for b in (b"<svg onload=alert(1)>", b"", b"RIFF0000WEBX"): r.api("upload", "POST", b, note=repr(b))
     for b in (b"\xff\xd8\xff" + bytes(range(256)), b"\x89PNG\r\n\x1a\n" + b"p" * 9, b"RIFF0000WEBP" + b"w" * 9):
@@ -371,6 +373,16 @@ def money(r):
     r.api("orders"); r.do(lambda s: setattr(s.stripe, "fail", 400)); buy(r, "soffbord-turkisk-valnot", 25000, note="Stripe refuses")
     r.do(lambda s: setattr(s.stripe, "fail", 1)); r.get(lambda s: s.v["cancel"], note="Stripe unreadable"); r.do(lambda s: setattr(s.stripe, "fail", 0)); r.api("orders"); r.api("products")
     r.get(lambda s: s.v["cancel"], note="makes the page"); r.get(lambda s: s.v["cancel"], note="closes it"); r.api("orders"); r.api("products")
+    # The customer goes back or presses twice: the cookie kop leads to their own order only
+    me = {"cookie": "kop=" + "k" * 32}; F = {"pris": 10000, "butik": "Stockholm", "namn": "Test Kund", "telefon": "070", "ort": "Lund", "epost": "kop@example.test"}
+    K, press = "/kassa/bookmatch-ek", lambda note, **x: r.post("/kassa/bookmatch-ek", {**F, **x}, note=note, **me)
+    edit(r, "bookmatch-ek", stock=1); r.get(K, note="new kop"); press("first"); r.get(K, note="back", **me); r.get("/produkt/bookmatch-ek", note="own", **me); r.get(K, note="somebody else")
+    press("the same page"); press("other details", namn="Annan"); press("shows a code", kod="NEJ", anvand=1); press("wrong code", kod="NEJ"); r.do(paid); press("already paid"); press("old form"); r.get(K, note="bought", **me); order(r, "PUT", {"status": "Avbruten", "was": "Ny"}); order(r, "PUT", {"status": "Klar att hämta", "was": "Ny"}, note="old screen"); success(r, "cancelled by the shop")
+    r.do(lambda s: setattr(s.stripe, "fail", 500)); press("Stripe down"); press("Stripe still down"); r.do(lambda s: setattr(s.stripe, "fail", 0)); press("Stripe up"); r.api("orders"); order(r, "PUT", {"resolve": "paid", "password": PASS}, note="too early to choose"); order(r, "PUT", {"status": "Avbruten"}, note="ended by staff"); r.api("products"); edit(r, "bookmatch-ek", stock=2)
+    # A double click while Stripe still makes the page, a product that is coming again, and staff with an old screen
+    edit(r, "bookmatch-ek", stock=1, soon=1); r.do(lambda s: setattr(s.stripe, "fail", 500)); press("no page yet"); r.do(lambda s: setattr(s.stripe, "fail", 409)); press("Stripe is busy with the first click"); r.api("orders")
+    r.get("/produkt/bookmatch-ek", note="own, coming again", **me); r.get("/produkt/bookmatch-ek", note="somebody else, coming again"); r.do(paid); success(r, "paid while staff looked"); order(r, "PUT", {"status": "Klar att hämta"}); success(r, "ready"); order(r, "PUT", {"status": "Ny"})
+    order(r, "PUT", {"status": "Avbruten", "was": "Väntar på betalning"}, note="old screen, already paid"); r.api("orders"); r.api("products"); order(r, "PUT", {"status": "Avbruten", "was": "Ny"}); edit(r, "bookmatch-ek", stock=2, soon=0)
     # Questions
     Q = {"namn": "A", "epost": "a@example.test", "meddelande": "Hej <b>\r\nåäö 😀", "produkt": "2"}
     for x in ({"webb": "spam"}, {"epost": "x"}, {"namn": ""}, {"meddelande": " "}, {}, {"produkt": "99"}): r.post("/fraga", Q | x, note=str(x))
@@ -383,7 +395,7 @@ def discounts(r):
               {"code": "X1Y", "ends": "2026-02-31"}, {"code": "X1Y", "starts": "x"}, {"code": "Gammal", "starts": "2020-01-01", "ends": "2020-02-01"}, {"code": "FRAMTID", "starts": "2090-01-01", "max_uses": ""}, {"code": "avstängd", "active": 0}, {"code": "STOR", "kind": "amount", "value": 90000},
               {"code": "FORSTA", "first_order": 1, "max_uses": None, "value": "7"}, {"code": "HUNDRA", "kind": "amount", "value": 100, "max_uses": 5, "ends": "2090-12-31"}): r.api("discounts", "POST", D | x, note=str(x))
     r.api("discounts"); edit(r, "trissa-i-alm", stock=5); s = "trissa-i-alm"
-    for k in (" Host15 ", "GAMMAL", "framtid", "AVSTANGD", "NEJ", "STOR", "FORSTA", '<"x>', "HUNDRA"): buy(r, s, 4000, kod=k, anvand="1", namn="", note=f"try {k}"); buy(r, s, 4000, kod=k, note=f"pay {k}")
+    for k in (" Host15 ", "höst15", "GAMMAL", "framtid", "AVSTANGD", "NEJ", "STOR", "FORSTA", '<"x>', "HUNDRA"): buy(r, s, 4000, kod=k, anvand="1", namn="", note=f"try {k}"); buy(r, s, 4000, kod=k, note=f"pay {k}")
     buy(r, s, 3400, note="code price without code"); buy(r, s, 3400, kod="HOST15", note="pay with code"); r.api("discounts"); buy(r, s, 3400, kod="HOST15", note="used up"); cancel(r); r.api("discounts")
     buy(r, s, 3400, kod="HOST15", note="again"); r.do(paid); success(r); buy(r, s, 4000, kod="HOST15", visatfel="HOST15", note="full price after the error"); cancel(r)
     buy(r, s, 3720, kod="FORSTA", epost="ny@example.test", note="first order"); r.do(paid); success(r); buy(r, s, 3720, kod="FORSTA", epost="NY@example.test", note="second order"); r.get("/", cookie="kod=STOR"); r.get("/bordsplankor?kod=hundra", cookie="kod=STOR"); r.get("/kassa/trissa-i-alm", cookie="kod=HUNDRA"); r.get("/kassa/trissa-i-alm", cookie="kod=GAMMAL")
@@ -409,14 +421,14 @@ def sales(r):
     r.api("sales", "POST", lambda s: {**S, "products": [p(s), B], "kind": "percent", "value": 10}, note="two products"); r.api("sales", "POST", lambda s: {**S, "products": [p(s)], "value": 900}, note="one product"); r.api("products", note="sales"); r.api(lambda s: f"products/{p(s)}", "DELETE", note="with sales"); r.api("sales"); r.get("/bordsplankor", note="after delete")
 
 def letters(r):
-    r.mail(0, "nothing sent so far")
+    r.mail(14, "six paid orders, to the customer and the shop, and two questions")
     # Sign-up and the personal code
     r.api("welcome", "PUT", {"on": 1, "kind": "percent", "value": 0, "daily": 1}); r.api("welcome", "PUT", {"on": 1, "kind": "percent", "value": 91, "daily": 1}); r.api("welcome", "PUT", {"on": 1, "kind": "x", "value": 10, "daily": ""}); r.api("campaigns", "POST", {})
     r.api("campaigns", "POST", {"subject": "Tidig", "heading": "b", "body": "c", "image": "", "link": "hem"}); r.api("campaigns/1/send", "POST", {"version": 1}, note="nobody to send to"); r.post("/nyhetsbrev", {"epost": "x"}); r.post("/nyhetsbrev", {"epost": "bot@example.test", "webb": "x"})
     r.post("/nyhetsbrev", {"epost": " Anna@example.test "}); r.mail(1, "confirm"); t = lambda s, e="anna@example.test": s.link(e, "bekrafta").split("t=")[1]; r.api("subscribers")
     r.get(lambda s: "/bekrafta?t=" + t(s), note="confirm page"); r.post("/bekrafta", lambda s: {"t": "9" + t(s)}, note="wrong sign"); r.post("/bekrafta", lambda s: {"t": t(s)}, note="confirm", keep=lambda s, a: s.v.update(code=re.search("HEJ-[A-Z2-9]{8}", a.text)[0])); r.mail(1, "code"); r.api("subscribers"); r.api("discounts")
-    buy(r, "trissa-i-alm", 3600, note="personal code, not first order", kod=lambda s: ""); r.post("/kassa/trissa-i-alm", lambda s: {"pris": 3600, "butik": "Stockholm", "namn": "Anna", "telefon": "1", "ort": "upplands-VÄSBY", "epost": "anna@example.test", "kod": s.v["code"]}, note="personal code"); r.do(paid); success(r); r.api("subscribers"); r.api("stats")
-    r.get("/", cookie=lambda s: "kod=" + s.v["code"], note="used personal code"); r.api("welcome", "PUT", {"on": 1, "kind": "amount", "value": 150, "daily": 400}); r.get("/", note="amount offer"); r.get("/nyhetsbrev", note="amount offer")
+    buy(r, "trissa-i-alm", 3600, note="personal code, not first order", kod=lambda s: ""); r.post("/kassa/trissa-i-alm", lambda s: {"pris": 3600, "butik": "Stockholm", "namn": "Anna", "telefon": "1", "ort": "upplands-VÄSBY", "epost": "anna@example.test", "kod": s.v["code"]}, note="personal code"); r.do(paid); success(r); r.mail(2, "paid order"); r.api("subscribers"); r.api("stats")
+    r.get("/", cookie=lambda s: "kod=" + s.v["code"], note="used personal code"); r.get(lambda s: "/bekrafta?t=" + t(s), note="used code"); r.post("/bekrafta", lambda s: {"t": t(s)}, note="used code"); r.api("welcome", "PUT", {"on": 1, "kind": "amount", "value": 150, "daily": 400}); r.get("/", note="amount offer"); r.get("/nyhetsbrev", note="amount offer")
     for e in ("bo", "cia", "dan"): r.post("/nyhetsbrev", {"epost": e + "@example.test"}); r.mail(1, "confirm " + e)
     r.post("/bekrafta", lambda s: {"t": t(s, "bo@example.test")}, note="amount code"); r.mail(1, "amount code"); r.api("welcome", "PUT", {"on": 0, "kind": "percent", "value": 10, "daily": 400}); r.get("/", note="no offer"); r.get("/nyhetsbrev", note="no offer"); r.post("/bekrafta", lambda s: {"t": t(s, "cia@example.test")}, note="no code"); r.mail(0, "no code")
     r.post("/nyhetsbrev", {"epost": "eva@example.test"}); r.mail(1, "confirm without offer"); r.api("welcome", "PUT", {"on": 1, "kind": "percent", "value": 10, "daily": 400})
@@ -425,7 +437,7 @@ def letters(r):
     # Campaigns
     jul = lambda s: s.row("discounts", lambda d: d["code"] == "JUL20")["id"]; r.api("discounts", "POST", {"code": "JUL20", "kind": "percent", "value": 20, "active": 1, "ends": "2090-01-06"})
     C = {"subject": "God  jul\u00a0<b>", "heading": "God <b>jul</b>", "body": "Hej\n\nPå \ner", "image": "/img/hero.jpg", "link": "bordsplankor", "button": "", "products": 1}; full = lambda s: {**C, "discount_id": jul(s)}
-    r.api("campaigns/preview", "POST", {}); r.api("campaigns/preview", "POST", full, note="full"); r.api("campaigns/preview", "POST", {**C, "link": "mobler", "button": "Titta", "products": 0, "body": "å" * 200})
+    r.api("campaigns/preview", "POST", {}); r.api("campaigns/preview", "POST", full, note="full"); r.api("campaigns/preview", "POST", lambda s: {**C, "discount_id": s.row("discounts", lambda d: d["code"] == "HOST15")["id"]}, note="code for one purchase"); r.api("campaigns/preview", "POST", {**C, "link": "mobler", "button": "Titta", "products": 0, "body": "å" * 200})
     for x in ({"subject": ""}, {"heading": "x" * 121}, {"body": ""}, {"image": "https://evil.example/x.png"}, {"discount_id": 99}, {"button": "x" * 41}): r.api("campaigns", "POST", C | x, note=str(x)[:40])
     r.api("campaigns", "POST", full, note="create"); r.api("campaigns/2", "PUT", lambda s: {**full(s), "version": 1, "link": "constructor"}); r.api("campaigns/2", "PUT", lambda s: {**full(s), "version": 1}, note="old"); r.api("campaigns/2/test", "POST", {}); r.mail(1, "test letter"); r.api("campaigns/2/send", "POST", {"version": 1}, note="old")
     r.api("campaigns/2/pause", "POST", {}); r.api("campaigns/2/finns", "POST", {}); r.api("campaigns/2/send", "POST", {"version": 2}); done = lambda a: a.j[0]["status"] != "Skickas"; r.api("campaigns", until=done, note="sent"); r.mail(3, "campaign")
@@ -453,6 +465,8 @@ def people(r):
     r.api("login", "POST", {"username": "butik@example.test", "password": "ett-langt-losen"}, note="old address"); r.api("password", "POST", {"old": "ett-langt-losen", "new": "kort"}, cookie=c); r.api("password", "POST", {"old": "ett-langt-losen", "new": "ett-annat-losen"}, cookie=c); r.api("me", cookie=c, note="keeps this login")
     for i in range(6): r.api("password", "POST", {"old": "fel", "new": "x"}, cookie=c, note="locked")
     r.api("users", "POST", {"username": "Anna", "email": "anna@example.test"}); r.api("users", note="sorted"); r.api("users/2", "POST", {}, note="new link"); r.api("users/99", "POST", {}); r.api("users/2", "DELETE"); r.api("me", cookie=c, note="deleted"); r.api("users/1", "DELETE"); r.api("users")
+    r.api("users", "POST", {"username": "Åsa", "email": "asa@example.test"}, keep=lambda s, a: s.v.update(url=a.j.get("url", ""))); r.api("reset", "POST", lambda s: {"token": tk(s), "password": "ett-langt-losen"}, note="Åsa")
+    r.api("users", "POST", {"username": "åsa", "email": "asb@example.test"}, note="same name"); r.api("login", "POST", {"username": "åsa", "password": "ett-langt-losen"}, note="small letter")
 
 def the_end(r):                                              # deletes last: Node gives a deleted row's id to the next one, Python never does
     r.api("subscribers/1", "DELETE"); r.api("subscribers"); r.api("discounts"); r.post("/kassa/trissa-i-alm", lambda s: {"pris": 1, "kod": s.v["code"], "anvand": 1}, note="code of a deleted subscriber"); r.api("campaigns/2", "DELETE"); r.api("campaigns/2", "DELETE"); r.api("campaigns")
@@ -461,6 +475,7 @@ def the_end(r):                                              # deletes last: Nod
     for i in range(12): r.api(lambda s: f"orders/{s.v['ids'][i]}", "PUT", {"status": "Hämtad"}, note="finish"); r.api(lambda s: f"orders/{s.v['ids'][i]}", "DELETE", note="delete"); r.api(lambda s: f"orders/{s.v['ids'][i]}", "DELETE", note="gone")
     success(r, "deleted order"); r.api("orders"); r.api("stats", note="after deletes"); r.api("stats/3m", note="after deletes"); r.api("products/3", "DELETE"); r.api("posts/1", "DELETE"); r.api("woods"); r.api("sales"); r.api("stats", note="deleted product"); r.get("/produkt/bookmatch-europeisk-valnot", note="deleted")
     # Sold between page and payment: the last order, because Python uses up an order number here
+    F = {"pris": 10000, "butik": "Stockholm", "namn": "Test Kund", "telefon": "070", "ort": "Lund", "epost": "kop@example.test"}; edit(r, "bookmatch-ek", stock=1); r.post("/kassa/bookmatch-ek", F, note="holds the last one", cookie="kop=" + "k" * 32); r.post("/kassa/bookmatch-ek", F, note="somebody else", cookie="kop=" + "x" * 32); order(r, "PUT", {"status": "Avbruten"}, note="ended by staff"); order(r, "DELETE")
     edit(r, "trissa-i-alm", stock=0, soon=0); buy(r, "trissa-i-alm", 4000, note="too late"); r.api("orders")
     # Nothing left to sell, closing, disconnecting
     left = lambda s: next(p for p in s.api("products") if p["stock"] and p["buy_online"] and p["published"])

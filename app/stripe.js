@@ -2,7 +2,9 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DATA, get, all, run, tx } from './db.js';
+import { DATA, get, all, run, tx, sha } from './db.js';
+import { Bad } from './check.js';
+import { orderMails } from './market.js';
 
 export const PORT = Number(process.env.PORT || 4180), SECURE = process.env.HTTPS === '1';
 export const SHOP = (process.env.SHOP_HOST || `localhost:${PORT}`).toLowerCase(), ADMIN = (process.env.ADMIN_HOST || `admin.localhost:${PORT}`).toLowerCase();
@@ -54,6 +56,8 @@ const session = (o, exp) => ({
 });
 const EVENTS = ['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.async_payment_failed', 'checkout.session.expired'];
 
+const paying = () => pending().every(old) ? 'En gammal beställning väntar på svar från Stripe. Avsluta den under Beställningar först.' : 'En kund betalar just nu. Försök igen om en halvtimme.';
+
 // Tries the key for real: opens a payment page and closes it again. No money moves.
 export async function connect(k) {
   k = String(k || '').trim();
@@ -62,7 +66,7 @@ export async function connect(k) {
   if (!/^rk_(test|live)_\w{8,250}$/.test(k)) throw new StripeError('Det ser inte ut som en Stripe-nyckel. Den ska börja med rk_.');
   const mode = k.startsWith('rk_live_') ? 'live' : 'test';
   if (SECURE && mode === 'test') throw new StripeError('Det här är en testnyckel. Använd nyckeln för riktiga betalningar, rk_live_.');
-  if (pending().length) throw new StripeError('En kund betalar just nu. Försök igen om en halvtimme.');
+  if (pending().length) throw new StripeError(paying());
   const t = randomBytes(12).toString('hex');
   const s = await call('POST', 'checkout/sessions', session({ ref: 'KONTROLL', email: undefined, token: t, amount: 10, product_name: 'Kontroll av anslutning', store: 'butik' }, Math.floor(Date.now() / 1000) + 3600), 'kontroll-' + t, k);
   await call('GET', 'checkout/sessions/' + s.id, null, null, k); await call('POST', `checkout/sessions/${s.id}/expire`, null, null, k);
@@ -73,7 +77,7 @@ export async function connect(k) {
   if (old) await call('DELETE', 'webhook_endpoints/' + old.id, null, null, old.k).catch(() => {});
 }
 export async function disconnect() {
-  if (pending().length) throw new StripeError('En kund betalar just nu. Försök igen om en halvtimme.');
+  if (pending().length) throw new StripeError(paying());
   const id = S('stripe_hook_id'), k = key();
   tx(() => { put('site_open', '0'); for (const x of ['stripe_key', 'stripe_mode', 'stripe_last4', 'stripe_hook_id', 'stripe_hook_secret']) run('DELETE FROM settings WHERE key=?', x); });
   if (id && k) await call('DELETE', 'webhook_endpoints/' + id, null, null, k).catch(() => {});
@@ -85,7 +89,7 @@ export const status = () => ({
 
 const WAIT = 'Väntar på betalning';
 const pending = () => all('SELECT * FROM orders WHERE status=?', WAIT);
-const release = o => tx(() => { if (!run("UPDATE orders SET status='Avbruten' WHERE id=? AND status=?", o.id, WAIT).changes || o.test) return; run('UPDATE products SET stock=stock+1,version=version+1 WHERE id=?', o.product_id); if (o.discount_id) run('UPDATE discounts SET used=MAX(0,used-1) WHERE id=?', o.discount_id); });
+export const release = o => tx(() => { if (!run("UPDATE orders SET status='Avbruten' WHERE id=? AND status=?", o.id, WAIT).changes || o.test) return; run('UPDATE products SET stock=stock+1,version=version+1 WHERE id=?', o.product_id); if (o.discount_id) run('UPDATE discounts SET used=MAX(0,used-1) WHERE id=?', o.discount_id); });
 // Same idempotency key every time, so a retry can never create a second payment page.
 export async function payPage(o) {
   if (o.session) return call('GET', 'checkout/sessions/' + o.session);
@@ -95,18 +99,41 @@ export async function payPage(o) {
 // The only place an order becomes paid. The answer always comes from Stripe.
 export async function settle(o, failed) {
   if (!o || o.status !== WAIT) return o;
-  let s; try { s = await payPage(o); } catch (e) { if (!o.session && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 403 && e.status !== 429) release(o); else throw e; return get('SELECT * FROM orders WHERE id=?', o.id); }
+  let s; try { s = await payPage(o); } catch (e) { if (!o.session && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 403 && e.status !== 409 && e.status !== 429) release(o); else throw e; return get('SELECT * FROM orders WHERE id=?', o.id); }
   if (s.payment_status === 'paid') {
     if (s.amount_total !== o.amount * 100 || s.currency !== 'sek' || s.client_reference_id !== o.ref) throw new Error('Betalningen matchar inte order ' + o.ref);
-    run("UPDATE orders SET status='Ny',paid=1 WHERE id=? AND status=?", o.id, WAIT);
+    markPaid(o);
   } else if (s.status === 'expired' || failed) release(o);
   return get('SELECT * FROM orders WHERE id=?', o.id);
 }
+const markPaid = o => { if (run("UPDATE orders SET status='Ny',paid=1 WHERE id=? AND status=?", o.id, WAIT).changes && !o.test) orderMails(o); }; // once, and never for a test order: anyone can write any address there
 export async function abandon(o) {
+  if (o?.status === WAIT && !o.session) o = await settle(o); // Stripe may have made the page although its answer was lost
   if (o?.status !== WAIT) return o;
-  if (o.session) await call('POST', `checkout/sessions/${o.session}/expire`).catch(() => {}); // fails if just paid; settle finds out
+  await call('POST', `checkout/sessions/${o.session}/expire`).catch(() => {}); // fails if just paid; settle finds out
   return settle(o);
 }
+// The customer is back at an order that waits for payment. keep: with the same details, so on to the same payment page.
+// Otherwise the page is closed. Gives the order as it is now, and the address of the page if it can still be paid.
+export async function resume(o, keep) {
+  for (const until = Date.now() + 8000; ;) {
+    try { if (!keep) return [await abandon(o), '']; o = await settle(o); const s = o?.status === WAIT ? await payPage(o) : {}; return [o, s.status === 'open' ? s.url : '']; }
+    catch (e) { if (e.status !== 409 || Date.now() > until) throw e; }
+    await new Promise(r => setTimeout(r, 500)); o = get('SELECT * FROM orders WHERE id=?', o.id); // a double click: Stripe is still making the page for the first one
+  }
+}
+// May staff decide themselves? Only when Stripe can never tell if this order is paid, and nobody can be paying any more.
+const old = o => Date.now() > (o.expires + 3600) * 1000;
+export const byHand = (o, e) => old(o) && [401, 403, 404].includes(e.status);
+// What staff found out themselves at Stripe. Stripe is asked once more first, and its own word wins.
+export async function resolve(o, paid) {
+  try { o = await settle(o); if (o?.status === WAIT) throw new StripeError('Stripe svarar inte just nu. Försök igen om en stund.'); }
+  catch (e) { if (!byHand(o, e)) throw e; if (paid) markPaid(o); else release(o); o = get('SELECT * FROM orders WHERE id=?', o.id); }
+  if (!o || o.status === WAIT || !!o.paid !== paid) throw new Bad('Beställningen är redan avslutad. Ladda om sidan.', 409);
+  return o;
+}
+// The last order this browser made for the product. kop is the secret in its cookie; only a fingerprint is stored.
+export const mine = (kop, id) => { const o = kop && get('SELECT * FROM orders WHERE browser=? AND product_id=? ORDER BY id DESC LIMIT 1', sha(kop), id); return o && o.token && o.status !== 'Avbruten' ? o : null; };
 export const byToken = (ref, t) => { const o = get('SELECT * FROM orders WHERE ref=?', String(ref || '')); return o && o.token && same(o.token, t || '') ? o : null; };
 export async function webhook(raw, header) {
   const sec = S('stripe_hook_secret'); if (!sec) return 400;

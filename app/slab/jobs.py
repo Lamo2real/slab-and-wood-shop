@@ -63,8 +63,8 @@ def kick(x) -> dict:
 
 
 def send_mails(x, until: float) -> None:
-    """The mails that somebody is waiting for: confirm, code and forgotten password."""
-    for j in x.store.query("JOB"):
+    """The mails that somebody is waiting for: orders and questions first, then confirm, code and forgotten password."""
+    for j in sorted(x.store.query("JOB"), key=lambda j: "order" not in j):
         sk, now = j["id"], x.now()
         if j["state"] == "sending":
             # Left by a run that stopped halfway. The mail may have gone, so it is not sent again.
@@ -74,6 +74,8 @@ def send_mails(x, until: float) -> None:
         if j["next"] > now:
             continue
         if not mail.ready(x) and not x.cfg.local:
+            if "order" in j:        # waits for the mailbox
+                continue
             if x.store.write(delete("JOB", sk, "#state = :new", new="new")):
                 log("INFO", "mail_not_configured", kind=j["kind"])
             continue
@@ -96,9 +98,13 @@ def _send(x, j: dict) -> None:
     except Exception as e:              # nothing was sent: the send function itself only raises MailError
         again = True
         log("ERROR", "mail_failed", kind=j["kind"], error=type(e).__name__)
-    if again and j["tries"] + 1 < 3:
+    # A mail about an order or a question may not get lost, so it is tried for as long as its row is kept, more and more seldom.
+    tries, order = j["tries"] + 1, "order" in j
+    if again and (tries < 3 or order and x.now() - j["created"] < 14 * 24 * 60 * MINUTE):
+        if tries == 3:
+            log("ERROR", "mail_late", kind=j["kind"])
         x.store.write(update("JOB", sk, "SET #state = :new, #tries = :tries, #next = :next", new="new",
-                             tries=j["tries"] + 1, next=x.now() + MINUTE))
+                             tries=tries, next=x.now() + (min(2 ** tries, 60) if order else 1) * MINUTE))
         return
     if again:
         log("ERROR", "mail_given_up", kind=j["kind"])

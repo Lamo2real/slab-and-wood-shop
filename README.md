@@ -36,6 +36,10 @@ Edit `app/theme.css` or `app/make_views.py`, then run `python3 app/make_views.py
 
 `app/slab/sale.py` handles sale prices on one, several or all products. The struck-through price is the lowest one from the 30 days before the sale, as Swedish law requires, so price changes are logged. Discount codes live in `app/slab/market.py` and are taken off the sale price.
 
+## Orders that wait for payment
+
+An order keeps the plank off the shelf while the customer pays, for about half an hour. The cookie `kop` lets the same browser find its own unfinished order again. Staff can end one with Avsluta köpet under Beställningar: Stripe decides if it was paid. If the key is dead and an hour has passed since the payment page closed, staff look up the order at Stripe and choose themselves.
+
 ## Statistics
 
 `app/slab/stats.py` calculates and `app/admin/stats.js` shows. Only real, paid orders that are not cancelled count. The page opens on the current month.
@@ -57,7 +61,7 @@ The pipeline uses the GitHub environment `production`:
 
 1. Confirm the email from AWS about alarms.
 2. Open `/slabwood/prod/setup-link` in Systems Manager Parameter Store (region eu-north-1) and make the first account. The link is then deleted. For a new one, test the function `slabwood-prod-worker` in the AWS console with `{"job":"init","new_link":true}`.
-3. Add the mailbox as the SecureString `/slabwood/prod/smtp`: `{"host":"","port":465,"user":"","pass":"","from":""}`. Until then no mail is sent.
+3. Add the mailbox as the SecureString `/slabwood/prod/smtp`: `{"host":"","port":465,"user":"","pass":"","from":""}`. Until then no mail is sent; mails about paid orders and questions wait up to 14 days, also when the mail server is down or refuses the login. The shop's own notices go to the address in `from`. Without a mailbox a forgotten password needs a colleague who makes a link under Konton. If the only owner is locked out: add this mailbox, then ask for a new link on the login page.
 4. Connect Stripe in the admin app.
 
 ### Search engines, and the shop's own address
@@ -68,6 +72,7 @@ Change the `default` in `infra/variables.tf` through a pull request:
 
 - `search_visible`: search engines may show the shop.
 - `domain`: then add the records from the Terraform output `certificate_records` by hand where the DNS is. When the certificate is issued, set `domain_live`, and point the domain, `www` and `admin` to CloudFront.
+- Links to the former site keep working: `OLD` in `app/slab/shop.py` leads each old address to the page that replaced it.
 - `zone_id`: leave it empty. The pipeline has no rights in Route 53, so every deploy would fail. To use it, a person with admin access must first give the role in `infra/bootstrap` rights to that one zone.
 
 ### Restore the database

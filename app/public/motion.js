@@ -15,6 +15,12 @@ addEventListener('dragstart', e => { if (e.target.closest?.('a,img')) e.preventD
   el.forEach(e => { e.style.setProperty('--d', (e.parentElement ? [...e.parentElement.children].indexOf(e) % 4 : 0) * 70 + 'ms'); if (!e.matches('.twig')) e.classList.add('rv'); io.observe(e); });
   document.querySelectorAll('.twig').forEach(e => { if (!el.includes(e)) e.classList.add('in'); });
 })();
+// A second press on "Betala" while the first one is on its way does nothing. Coming back makes the button work again.
+(() => {
+  const f = document.querySelector('.kassa form'); if (!f) return; const b = f.querySelector('.btn.xl'), again = () => { delete f.dataset.sent; b.removeAttribute('aria-busy'); };
+  f.addEventListener('submit', e => { if (f.dataset.sent) return e.preventDefault(); f.dataset.sent = '1'; b.setAttribute('aria-busy', 'true'); setTimeout(again, 20000); }); // not disabled: a pressed button that is disabled is left out of the form
+  addEventListener('pageshow', again);
+})();
 // The welcome offer: appears once the visitor has looked around, and stays away for 30 days when closed.
 (() => {
   const p = document.querySelector('.pop'); if (!p) return;
@@ -26,6 +32,17 @@ addEventListener('dragstart', e => { if (e.target.closest?.('a,img')) e.preventD
   setTimeout(show, 15000); addEventListener('scroll', () => { if (scrollY > (document.documentElement.scrollHeight - innerHeight) * .4) show(); }, { passive: true });
   p.querySelector('.stang').onclick = () => { rest(30); hide(); }; addEventListener('keydown', e => { if (e.key === 'Escape' && shown && !p.hidden) { rest(30); hide(); } });
   const f = p.querySelector('form'); f.onsubmit = async e => { e.preventDefault(); const b = f.querySelector('.btn'); b.disabled = true; b.setAttribute('aria-busy', 'true'); try { const r = await fetch('/nyhetsbrev', { method: 'POST', body: new URLSearchParams(new FormData(f)) }); if (!r.ok) throw 0; rest(3650); p.querySelector('.pv').hidden = true; p.querySelector('.pt').hidden = false; } catch { f.submit(); } b.disabled = false; b.removeAttribute('aria-busy'); };
+})();
+// Product photos open whole, over the page. Without this the links still lead to the pictures.
+(() => {
+  const a = [...document.querySelectorAll('a.zoom')]; if (!a.length || !window.HTMLDialogElement) return;
+  const d = document.createElement('dialog'); d.className = 'bild'; d.setAttribute('aria-label', 'Bilder');
+  d.innerHTML = '<img alt=""><button type="button" class="stang" aria-label="Stäng">×</button>' + (a.length > 1 ? '<button type="button" class="bak" aria-label="Förra bilden">←</button><button type="button" class="fram" aria-label="Nästa bild">→</button>' : '');
+  document.body.append(d); const im = d.querySelector('img'); let i = 0;
+  const show = n => { i = (n + a.length) % a.length; im.src = a[i].href; im.alt = a[i].querySelector('img').alt; };
+  a.forEach((e, n) => e.addEventListener('click', ev => { if (ev.metaKey || ev.ctrlKey || ev.shiftKey) return; ev.preventDefault(); show(n); d.showModal(); }));
+  d.addEventListener('click', e => { const b = e.target.closest('.bak,.fram'); if (b) show(i + (b.className === 'fram' ? 1 : -1)); else d.close(); });
+  d.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'ArrowLeft') show(i - 1); if (e.key === 'ArrowRight') show(i + 1); }); // Escape closes the picture and leaves the offer below alone
 })();
 // The top bar slims down once it starts following along. "Stäng" on the menu page returns to where the visitor was.
 (() => {
