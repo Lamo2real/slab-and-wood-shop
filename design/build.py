@@ -15,6 +15,7 @@ FT=f'''<footer class="ft"><div class="cols"><div><img class="seal" src="img/seal
 <div><h4>Handla</h4><ul><li><a href="prislista.html">Prislista</a></li><li><a href="butiker.html">Öppettider</a></li><li><a href="aktuellt.html">Aktuellt</a></li><li><a href="kundgalleri.html">Kundgalleri</a></li><li><a href="om-oss.html">Om oss</a></li></ul></div>
 <div><h4>Butiker</h4><ul><li>Stockholm, Länna</li><li>Göteborg, Mölnlycke</li><li>Halmstad</li><li>Nävekvarn, lager</li></ul></div>
 <div><h4>Kontakt</h4><ul><li><a href="tel:0707818046">070-781 80 46</a></li><li><a href="mailto:info@slabandwoodshop.se">info@slabandwoodshop.se</a></li><li><a href="https://www.instagram.com/navekvarnslab">Instagram</a></li><li><a href="https://www.facebook.com/profile.php?id=100054588904147">Facebook</a></li><li><a href="https://www.skogsportalen.se/medlemmar/navekvarnslab">SkogsPortalen</a></li></ul></div></div>
+<div class="law"><a href="angra.html">Ångra avtalet här</a><a href="reklamera.html">Reklamera en vara</a><a href="kopvillkor.html">Köpvillkor och returer</a></div>
 <div class="end"><span>Näfveqvarns Slab &amp; Wood Shop, sedan 2017</span><a href="#top">Till toppen ↑</a></div></footer>'''
 def head(t,l='',h=''): return f'<div class="head"><h2 class="d">{t}</h2>'+(f'<a class="u" href="{h}">{l} →</a>' if l else '')+'</div>'
 def title(t,lead,crumb='',extra=''):

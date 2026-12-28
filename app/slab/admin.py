@@ -4,7 +4,7 @@ import re
 import secrets
 import unicodedata
 
-from slab import js, mail, market, orders, sale, stats, store, stripe, vault
+from slab import js, mail, market, orders, returns, sale, stats, store, stripe, vault
 from slab.check import Bad, mail_ok, pics, text, whole
 from slab.conf import log
 from slab.store import key
@@ -579,7 +579,7 @@ def _route(x, req: Request, path: str, b: dict) -> ApiResult:
         return ApiResult(stats.report(x, ids))
     if t == "sales":
         return ApiResult(sale.manage(x, m, id, b))
-    if r := market.manage(x, m, parts, b, me):
+    if r := returns.manage(x, m, parts, b, me) or market.manage(x, m, parts, b, me):
         return r
     if t not in TABLES:
         raise Bad("Finns inte", 404)

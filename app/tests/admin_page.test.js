@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import vm from 'node:vm';
 
 const file = n => readFileSync(new URL('../admin/' + n, import.meta.url), 'utf8');
-const CODE = `const { statsPage } = (() => { ${file('stats.js').replace('export async function', 'async function')}; return { statsPage }; })();\n` + file('app.js').replace(/^import .*\n/, '');
+const CODE = `const { statsPage } = (() => { ${file('stats.js').replace('export async function', 'async function')}; return { statsPage }; })();\nconst { returnsPanel, termsPage } = (() => { ${file('returns.js').replace(/export (async )?function/g, '$1function')}; return { returnsPanel, termsPage }; })();\n` + file('app.js').replace(/^import .*\n/gm, '');
 const tick = () => new Promise(r => setImmediate(r)), settle = async () => { for (let i = 0; i < 12; i++) await tick(); };
 
 // One part of a selector: tag, #id, .class, [attr], [attr=value], :not(...)
@@ -70,7 +70,9 @@ function browser({ host = 'admin.localhost', ua = 'Mac', hash = '', answers }) {
     button: t => { const b = $$('button').filter(b => b.textContent === t).at(-1); assert.ok(b, 'button ' + t); return b; }, field: n => $$('input,select,textarea').find(e => e.at.name === n),
     type: (e, v) => { e.focus(); e.value = v; e.fire('input'); }, go: async h => { loc.hash = h; await settle(); }, press: async b => { b.click(); await settle(); }, later: async ms => { for (const t of timers.splice(0).filter(t => t[1] === ms)) t[0](); await settle(); } };
 }
-const BASE = { me: { id: 1, username: 'anna' }, start: { setup: false }, stripe: { open: true, steps: [], connected: true, last4: '0001', mode: 'live', sellable: 1, shop: 'x' }, orders: [], products: [], woods: [], waits: {}, templates: [], stores: [], settings: {}, campaigns: [], discounts: [], welcome: { on: 1, kind: 'percent', value: 10, daily: 400, active: 3, left: 400, ready: true, local: false }, 'campaigns/preview': { html: 'hej' } };
+const AFTER = { left: 1000, refunded: 0, test: false, collected: 0, days: 14, last: '', refunds: [], cases: [] };
+const TERMS = { company: '', orgnr: '', vat: '', seat: '', address: '', ready: '', freight: '', extra: '', days: 14, free: 0, arn: '' };
+const BASE = { me: { id: 1, username: 'anna' }, 'returns/3': AFTER, terms: TERMS, start: { setup: false }, stripe: { open: true, steps: [], connected: true, last4: '0001', mode: 'live', sellable: 1, shop: 'x' }, orders: [], products: [], woods: [], waits: {}, templates: [], stores: [], settings: {}, campaigns: [], discounts: [], welcome: { on: 1, kind: 'percent', value: 10, daily: 400, active: 3, left: 400, ready: true, local: false }, 'campaigns/preview': { html: 'hej' } };
 const open = async (hash, over = {}, more = {}) => { const b = browser({ hash, answers: (m, p, d) => { const a = over[`${m} ${p}`] ?? (m === 'GET' ? over[p] : undefined); return typeof a === 'function' ? a(d) : a; }, ...more }); await settle(); return b; };
 const PLANK = { id: 7, name: 'Ekplanka', category: 'bordsplankor', wood: 'Ek', size: '', fit: '', descr: '', price: 1000, price_text: '', price_note: '', buy_online: 1, stock: 1, published: 1, sort: 1, soon: 0, soon_text: 'Kommer snart igen', specs: [], images: [] };
 const ORDER = { id: 3, kind: 'order', ref: 'A1', status: 'Ny', product_name: 'Ekplanka', name: 'Kund', email: 'k@example.test', created: '2026-05-01T10:00:00Z', amount: 1000, paid: 1, test: 0 };
@@ -176,4 +178,31 @@ test('admin page: colours can be told apart', () => {
   const css = file('app.css'), lum = c => { const [r, g, b] = c.match(/\w\w/g).map(x => parseInt(x, 16) / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; }, ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
   assert.ok(ratio(css.match(/\.sw input\{[^}]*background:(#\w{6})/)[1], '#FFFDF8') >= 3); assert.match(css, /\.list a\.on :is\(\.mut,\.pp s\)\{color:var\(--ink\)\}/); assert.ok(ratio('#2B211A', '#D3BB94') >= 4.5);
   const o = +css.match(/\.steps \.later\{opacity:([\d.]+)\}/)[1], mix = (a, b) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * o + parseInt(b.slice(i, i + 2), 16) * (1 - o)).toString(16).padStart(2, '0')).join(''); assert.ok(ratio(mix('#6B4226', '#F8F3EA'), '#F8F3EA') >= 4.5);
+});
+
+test('admin page: money back from the order, once and with the amount that was on screen', async () => {
+  let r = AFTER; const b = await open('#/orders/3', { orders: [ORDER], 'returns/3': () => r, 'POST returns/3/refund': () => { r = { ...AFTER, left: 0, refunded: 1000, refunds: [{ id: 'a', amount: 1000, status: 'succeeded', created: 1, by: 'anna', why: '' }] }; return { status: 'succeeded' }; } });
+  await b.press(b.button('Återbetala')); const d = b.$('dialog'); assert.match(d.textContent, /samma kort eller konto/);
+  assert.equal(b.field('amount').value, '1000'); await b.press(b.button('Betala tillbaka 1\u00a0000 kr'));
+  const sent = b.calls.filter(c => c[1] === 'returns/3/refund'); assert.equal(sent.length, 1); assert.deepEqual({ ...sent[0][2] }, { amount: '1000', restock: true, seen: 0 });
+  assert.match(b.text(), /Återbetalt/); assert.ok(!b.$$('button').some(x => x.textContent === 'Återbetala'));
+});
+
+test('admin page: a customer who undid the purchase is shown first, and closing the box refunds nothing', async () => {
+  const c = { id: 1, kind: 'Ångrat köp', created: 1, name: 'Kund', email: 'k@example.test', what: '', wish: '', by: 'Kunden', status: 'Ny', answer: '', closed: 0, due: '2026-05-15', late: false };
+  const b = await open('#/orders/3', { orders: [{ ...ORDER, case: 'Ångrat köp' }], 'returns/3': { ...AFTER, cases: [c] } });
+  assert.match(b.text(), /Betala tillbaka hela beloppet, senast 15 maj 2026/); assert.ok(!b.$$('button').some(x => x.textContent === 'Säg nej'));
+  await b.press(b.button('Återbetala')); await b.press(b.$('dialog').querySelector('button')); assert.ok(!b.calls.some(c => c[0] === 'POST'));
+});
+
+test('admin page: terms say what is missing', async () => {
+  const b = await open('#/terms'); assert.equal(b.title(), 'Villkor och returer'); assert.match(b.text(), /Saknas: företagets namn, organisationsnummer/);
+});
+
+test('admin page: an answer that could not be saved is still there to send again', async () => {
+  let down = true; const c = { id: 1, kind: 'Reklamation', created: 1, day: '2026-05-01', note: '', name: 'Kund', email: 'k@example.test', what: 'Repa', wish: '', by: 'Kunden', status: 'Ny', answer: '', closed: 0, due: '2026-05-15', late: false };
+  const b = await open('#/orders/3', { orders: [ORDER], 'returns/3': { ...AFTER, cases: [c] }, 'PUT returns/3/case': () => down ? 'lost' : {} });
+  await b.press(b.button('Säg nej')); b.type(b.$('dialog').querySelector('textarea'), 'Ett långt svar'); await b.press(b.button('Skicka'));
+  assert.equal(b.$('dialog').querySelector('textarea').value, 'Ett långt svar'); down = false; await b.press(b.button('Skicka'));
+  assert.ok(!b.$('dialog')); assert.equal(b.calls.filter(c => c[0] === 'PUT').at(-1)[2].answer, 'Ett långt svar');
 });

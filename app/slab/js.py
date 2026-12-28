@@ -221,10 +221,15 @@ def iso(ms: int) -> str:
     return (_EPOCH + timedelta(milliseconds=int(ms))).strftime("%Y-%m-%dT%H:%M:%S.") + f"{int(ms) % 1000:03d}Z"
 
 
-def today(ms: int) -> str:
-    """The date in Stockholm. Summer time by the EU rule, because Lambda may have no time-zone files."""
+def offset(ms: int) -> int:
+    """Hours that Stockholm is ahead of UTC. Summer time by the EU rule, because Lambda may have no time-zone files."""
     t = _EPOCH + timedelta(milliseconds=int(ms))
     # Summer time starts and ends on the last Sunday of March and October, 01:00 UTC.
     start, end = (datetime(t.year, m, 31, 1, tzinfo=timezone.utc) for m in (3, 10))
     start, end = (x - timedelta(days=(x.weekday() + 1) % 7) for x in (start, end))
-    return (t + timedelta(hours=2 if start <= t < end else 1)).strftime("%Y-%m-%d")
+    return 2 if start <= t < end else 1
+
+
+def today(ms: int) -> str:
+    """The date in Stockholm."""
+    return (_EPOCH + timedelta(milliseconds=int(ms), hours=offset(ms))).strftime("%Y-%m-%d")

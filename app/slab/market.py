@@ -288,7 +288,12 @@ def wait_for(x, product_id, v) -> bool:
 def _order_job(x, job: dict) -> None:
     """A paid order to the customer, and a paid order or a question to the shop. The shop's mail has no personal data."""
     o = x.store.get("ORDER", key(job["order"]))
-    if not o or o["hidden"] or o["status"] == "Avbruten":
+    if not o or o["hidden"] and job["kind"] != "refund_failed":
+        return
+    from slab import returns  # it needs orders, and orders needs this module
+    if job["kind"] in returns.MAILS:
+        return returns.send(x, job, o, _mail)
+    if o["status"] == "Avbruten":
         return
     if job["kind"] != "order" and o["status"] != "Ny":     # the shop has already seen it
         return
@@ -310,7 +315,7 @@ def _order_job(x, job: dict) -> None:
     _mail(x, o["email"], f"Din beställning {o['ref']}", {
         "heading": "Tack för din beställning",
         "body": f"Vi har fått din betalning.\n\n{facts}\n\n{wait}"
-                "Du har 14 dagars ångerrätt. Vill du ångra köpet eller fråga något? Ring 070-781 80 46.",
+                f"Du har {returns.terms(x, o)['days']} dagars ångerrätt. Vill du ångra köpet eller fråga något? Ring 070-781 80 46.\n\n{returns.written(x, o)}",
         "why": "Du får det här för att du har handlat i vår webbutik."})
 
 

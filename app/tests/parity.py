@@ -170,6 +170,11 @@ def mask(t):
         t = re.sub(a, b, t, flags=re.ASCII)
     return t
 
+def terms(t):
+    """Returns and refunds exist only in Python (slab/returns.py, tested in tests/test_returns.py). Its order mail ends with the terms."""
+    t = re.sub(r"\n\nVillkor för ditt köp\n\n.*?(?=\n\nNäfveqvarns Slab & Wood Shop, )", "", t, flags=re.S)
+    return re.sub(r'<p style="margin:0 0 14px">Villkor för ditt köp</p>.*?(?=</td>)', "", t, flags=re.S)
+
 def stockholm(now):                                          # summer time: last Sunday of March to last Sunday of October, 01:00 UTC
     last = lambda m: (d := datetime(now.year, m, 31, 1, tzinfo=timezone.utc)) - timedelta(days=(d.weekday() + 1) % 7)
     return now + timedelta(hours=2 if last(3) <= now < last(10) else 1)
@@ -263,7 +268,7 @@ class Run:
             end = time.monotonic() + (15 if n else .25)
             while len(s.outbox()) < s.mails + (n or 1) and time.monotonic() < end: time.sleep(.02)
             time.sleep(.05); new = s.outbox()[s.mails:]; s.mails += len(new)
-            return Answer(len(new), {}, [], "\n=====\n".join(sorted((f.read_text() + "\n-----\n" + (h.read_text() if (h := f.with_suffix(".html")).exists() else "no html") for f in new), key=mask)).encode())
+            return Answer(len(new), {}, [], "\n=====\n".join(sorted((terms(f.read_text() + "\n-----\n" + (h.read_text() if (h := f.with_suffix(".html")).exists() else "no html")) for f in new), key=mask)).encode())
         out = self.compare(f"mail: {note}", self.each(go))
         if not isinstance(out[0], Exception) and out[0].code != n: self.bad.append((note, f"expected {n} emails, the first server sent {out[0].code}"))
 
