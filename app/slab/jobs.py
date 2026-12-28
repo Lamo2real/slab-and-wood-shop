@@ -1,7 +1,7 @@
 """The worker: direct mails, forgotten payments and the mail queue. Runs every minute and right after a sign-up."""
 import time
 
-from slab import admin, mail, market, sale, seed, stripe
+from slab import admin, mail, market, refunds, sale, seed, stripe
 from slab.conf import log
 from slab.store import delete, key, put, update
 
@@ -42,6 +42,7 @@ def tick(x) -> dict:
     # Payments must get their turn even when the mail server is slow, so the mails stop in time.
     _step(x, "mails", lambda: send_mails(x, start + 20))
     ok = _step(x, "sweep", lambda: stripe.sweep(x, 20))
+    _step(x, "refunds", lambda: refunds.sweep(x))
     _step(x, "pump", lambda: market.pump(x, start + 50))
     if ok:
         log("INFO", "tick_ok")

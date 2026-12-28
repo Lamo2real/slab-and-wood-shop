@@ -54,7 +54,7 @@ const session = (o, exp) => ({
   metadata: { order: o.ref }, payment_intent_data: { description: `${o.product_name}, order ${o.ref}`, metadata: { order: o.ref } },
   line_items: { 0: { quantity: 1, price_data: { currency: 'sek', unit_amount: o.amount * 100, product_data: { name: o.product_name, description: `Hämtas i ${o.store}` } } } },
 });
-const EVENTS = ['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.async_payment_failed', 'checkout.session.expired'];
+const EVENTS = ['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.async_payment_failed', 'checkout.session.expired', 'refund.created', 'refund.updated', 'refund.failed'];
 
 const paying = () => pending().every(old) ? 'En gammal beställning väntar på svar från Stripe. Avsluta den under Beställningar först.' : 'En kund betalar just nu. Försök igen om en halvtimme.';
 
@@ -70,6 +70,7 @@ export async function connect(k) {
   const t = randomBytes(12).toString('hex');
   const s = await call('POST', 'checkout/sessions', session({ ref: 'KONTROLL', email: undefined, token: t, amount: 10, product_name: 'Kontroll av anslutning', store: 'butik' }, Math.floor(Date.now() / 1000) + 3600), 'kontroll-' + t, k);
   await call('GET', 'checkout/sessions/' + s.id, null, null, k); await call('POST', `checkout/sessions/${s.id}/expire`, null, null, k);
+  await call('POST', 'refunds', { payment_intent: 'pi_kontroll' }, 'aterbetalning-' + t, k).catch(e => { if (e.status === 403) throw new StripeError('Nyckeln får inte göra återbetalningar. Sätt Charges and Refunds till Write hos Stripe och försök igen.'); if (![400, 404].includes(e.status)) throw e; }); // a payment that does not exist: only the right is tested
   let hook = null;
   if (SECURE) hook = await call('POST', 'webhook_endpoints', { url: SHOP_URL + '/stripe/webhook', enabled_events: { ...EVENTS }, description: 'Näfveqvarns webbshop' }, 'hook-' + t, k);
   const old = connected() && S('stripe_hook_id') ? { id: S('stripe_hook_id'), k: key() } : null;

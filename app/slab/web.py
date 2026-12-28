@@ -4,7 +4,7 @@ import secrets
 import traceback
 from urllib.parse import quote
 
-from slab import admin, js, market, shop, stripe, vault
+from slab import admin, js, market, returns, shop, stripe, vault
 from slab.conf import Ctx, log
 from slab.wire import BadPath, Page, Query, Request, Response, clean_path, cookie
 
@@ -16,7 +16,7 @@ HEAD = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referre
         "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; "
         "object-src 'none'; base-uri 'none'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'"}
 UPLOAD, HOOK, ADMIN, FORM = 4_400_000, 1_000_000, 200_000, 20_000   # largest body, in bytes
-AFTER = ("/tack", "/kassa-avbruten", "/bekrafta", "/avsluta")       # links people already have work while the shop is closed
+AFTER = ("/tack", "/kassa-avbruten", "/bekrafta", "/avsluta", *returns.PAGES)  # links people already have work while the shop is closed
 BAR = '<div class="pvb">Förhandsvisning. Butiken är inte öppen för kunder än.</div>'
 
 

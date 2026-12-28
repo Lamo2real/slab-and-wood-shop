@@ -25,15 +25,16 @@ DOWN = "Stripe svarar inte just nu. Försök igen om en stund."
 PAYING = "En kund betalar just nu. Försök igen om en halvtimme."
 STUCK = "En gammal beställning väntar på svar från Stripe. Avsluta den under Beställningar först."
 EVENTS = ("checkout.session.completed", "checkout.session.async_payment_succeeded",
-          "checkout.session.async_payment_failed", "checkout.session.expired")
+          "checkout.session.async_payment_failed", "checkout.session.expired",
+          "refund.created", "refund.updated", "refund.failed")
 UNSURE = (401, 403, 409, 429)  # Stripe refused to answer, so nothing is known about the payment
 NEVER = (401, 403, 404)        # and this will not change by itself: the key is dead, or belongs to another account
 
 
 class StripeError(Exception):
-    def __init__(self, message: str, status: int | None = None):  # None: no answer at all
+    def __init__(self, message: str, status: int | None = None, code: str = ""):  # None: no answer at all
         super().__init__(message)
-        self.status = status
+        self.status, self.code, self.sent = status, code, False
 
 
 # ---------- settings ----------
@@ -124,7 +125,7 @@ def _call(x, method: str, path: str, data: dict | None = None, idem: str | None 
         said = js.string(err.get("message")) if isinstance(err, dict) else ""
         raise StripeError("Stripe känner inte igen nyckeln. Kopiera den igen." if code == 401 else
                           f"Nyckeln saknar en behörighet. Stripe säger: {said}" if code == 403 else
-                          f"Stripe säger: {said or 'okänt fel'}", code)
+                          f"Stripe säger: {said or 'okänt fel'}", code, js.string(err.get("code") or "") if isinstance(err, dict) else "")
     if not isinstance(j, dict):
         raise StripeError(DOWN)
     return j
@@ -245,6 +246,17 @@ def _takes_over(x, was: dict, k: str, waiting: list[dict]) -> bool:
     return answer(None, pages[0]) == 401 and all(answer(k, p) == 200 for p in pages)
 
 
+def _may_refund(x, k: str, t: str) -> None:
+    """Asks for a refund of a payment that does not exist. Not found is the right answer; only a missing right stops the key."""
+    try:
+        _call(x, "POST", "refunds", {"payment_intent": "pi_kontroll"}, "aterbetalning-" + t, k)
+    except StripeError as e:
+        if e.status == 403:
+            raise StripeError("Nyckeln får inte göra återbetalningar. Sätt Charges and Refunds till Write hos Stripe och försök igen.", 403) from None
+        if e.status not in (400, 404):
+            raise
+
+
 def connect(x, key) -> None:
     """Tries the key for real: opens a payment page and closes it again. No money moves."""
     k = js.trim(js.string(key)) if js.truthy(key) else ""
@@ -266,6 +278,7 @@ def connect(x, key) -> None:
             "store": "butik", "expires": x.now() // 1000 + 3600, "base": x.cfg.shop_url}), "kontroll-" + t, k)
         _call(x, "GET", f"checkout/sessions/{s['id']}", k=k)
         _call(x, "POST", f"checkout/sessions/{s['id']}/expire", k=k)
+        _may_refund(x, k, t)
         hook = {"id": "", "secret": ""}
         if x.cfg.secure:
             hook = _call(x, "POST", "webhook_endpoints", {
@@ -322,7 +335,7 @@ def settle(x, o, failed=False) -> dict:
         if (s.get("amount_total"), s.get("currency"), s.get("client_reference_id")) != (o["amount"] * 100, "sek", o["ref"]):
             log("ERROR", "payment_mismatch", ref=o["ref"])
             raise RuntimeError("Betalningen matchar inte order " + o["ref"])
-        o = orders.mark_paid(x, o)
+        o = orders.mark_paid(x, o, js.string(s.get("payment_intent") or ""))
         if not o or not o["paid"]:  # should be impossible, but money without an order must be seen by someone
             log("ERROR", "paid_without_order", ref=s["client_reference_id"])
         return o
@@ -397,9 +410,14 @@ def webhook(x, raw: bytes, header: str | None) -> int:
         return 400
     try:
         e = js.loads(raw)
-        cs, kind = e["data"]["object"]["id"], e.get("type")
+        thing, kind = e["data"]["object"], js.string(e.get("type"))
+        cs = thing["id"]
     except (ValueError, KeyError, TypeError, AttributeError):
         return 200  # signed by Stripe, but about nothing of ours; asking for it again would not help
+    if kind.startswith("refund."):
+        from slab import refunds  # it needs this module
+        refunds.webhook(x, thing)
+        return 200
     o = orders.by_session(x, cs) if isinstance(cs, str) else None
     if o:
         settle(x, o, kind == "checkout.session.async_payment_failed")

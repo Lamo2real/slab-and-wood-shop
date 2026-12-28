@@ -14,6 +14,7 @@ locals {
   shop_both = [
     "PRODUCT", "DISCOUNT", "PCODE", "CODE#*", "SUB", "SUBMAIL#*", "ORDER", "REF#*", "CS#*",
     "PENDING", "BUYER#*", "WAIT", "RATE#s*", "RATE#w*", "RATE#q*", "RATE#t*",
+    "RATE#r*", "CASE", "REFUND", "REFUNDING",
   ]
   shop_read  = concat(local.shop_both, ["PRICE", "STORE", "POST", "SETTING", "SALE", "PRICELOG"])
   shop_write = concat(local.shop_both, ["JOB", "SEQ"])

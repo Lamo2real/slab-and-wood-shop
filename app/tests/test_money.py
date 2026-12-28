@@ -44,7 +44,7 @@ class FakeStripe(ThreadingHTTPServer):
 
     def clear(self):
         self.pages, self.idem, self.hooks, self.calls, self.fail, self.before = {}, {}, {}, [], {}, None
-        self.revoked = set()
+        self.revoked, self.refunds, self.refund_status, self.lose = set(), {}, "succeeded", 0
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -70,6 +70,26 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
     do_GET = do_POST = do_DELETE = do
 
+    def refunds(self, f, b):
+        if self.command == "GET":
+            pi = self.path.split("payment_intent=")[1].split("&")[0]
+            return 200, {"data": [r for r in f.refunds.values() if r["payment_intent"] == pi]}
+        page = next((s for s in f.pages.values() if s.get("payment_intent") == b["payment_intent"]), None)
+        if not page:
+            return 404, {"error": {"code": "resource_missing", "message": "No such payment_intent"}}
+        i = self.headers["idempotency-key"]
+        if i not in f.idem:
+            gone = sum(r["amount"] for r in f.refunds.values() if r["payment_intent"] == b["payment_intent"] and r["status"] != "failed")
+            if gone + int(b["amount"]) > page["amount_total"]:
+                return 400, {"error": {"code": "charge_already_refunded", "message": "already refunded"}}
+            id = f"re_{len(f.refunds) + 1}"
+            f.idem[i] = f.refunds[id] = {"id": id, "amount": int(b["amount"]), "status": f.refund_status, "payment_intent": b["payment_intent"],
+                                         "metadata": {"refund": b["metadata[refund]"]}}
+        if f.lose:                                      # done, but the answer never arrives
+            f.lose -= 1
+            return 0, None
+        return 200, f.idem[i]
+
     def answer(self, f, name, parts, b):
         for start, (code, out) in f.fail.items():
             if name.startswith(start):
@@ -82,6 +102,8 @@ class Handler(BaseHTTPRequestHandler):
             h = {"id": "we_" + secrets.token_hex(4), "secret": "pretend-hook"}
             f.hooks[h["id"]] = h
             return 200, h
+        if parts[0].startswith("refunds"):
+            return self.refunds(f, b)
         if len(parts) == 2:
             i = self.headers["idempotency-key"]
             if i not in f.idem:
@@ -89,7 +111,7 @@ class Handler(BaseHTTPRequestHandler):
                 f.idem[i] = f.pages[id] = {
                     "id": id, "url": "https://checkout.example.test/" + id, "status": "open", "payment_status": "unpaid",
                     "amount_total": int(b["line_items[0][price_data][unit_amount]"]), "currency": "sek",
-                    "client_reference_id": b["client_reference_id"]}
+                    "client_reference_id": b["client_reference_id"], "payment_intent": "pi_" + id}
             return 200, f.idem[i]
         s = f.pages[parts[2]]
         if len(parts) == 4:

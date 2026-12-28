@@ -5,7 +5,7 @@ import secrets
 import unicodedata
 from pathlib import Path
 
-from slab import js, market, orders, sale, stripe, vault
+from slab import js, market, orders, returns, sale, stripe, vault
 from slab.conf import log
 from slab.letters import esc, terms, worth
 from slab.store import Busy, key
@@ -311,7 +311,7 @@ def product_box(x, p, waiting, mine=None) -> str:
         return f'<p class="price">{price(x, p)}</p>{info}<a class="btn xl" href="{ask(p)}">Fråga oss <span>→</span></a>'
     shown = sale_tag(x, p, True) or kr(sale.cost(x, p)["price"] if p["stock"] > 0 else p["price"])
     button = f'<a class="btn xl" href="/kassa/{p["slug"]}">Köp nu <span>→</span></a>' if p["stock"] > 0 else f'<a class="btn xl" href="/kassa/{p["slug"]}">Fortsätt ditt köp <span>→</span></a>' if mine else '<span class="btn xl sold">Såld</span>'
-    return (f'<p class="price">{shown}</p>{info}{button}<ul class="ok"><li>Hämta i {towns(x)}</li><li>14 dagars ångerrätt när du köper online</li>'
+    return (f'<p class="price">{shown}</p>{info}{button}<ul class="ok"><li>Hämta i {towns(x)}</li><li>{returns.terms(x)["days"]} dagars ångerrätt när du köper online</li>'
             '<li>Osäker på måtten? <a class="u nb" href="tel:0707818046">Ring 070-781 80 46</a></li></ul>')
 
 
@@ -378,7 +378,7 @@ def checkout(x, p, f, err="", mine=None) -> str:
         f'<input name="kod" value="{esc(c["code"])}" maxlength="30" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>'
         f'<button class="btn o" name="anvand" value="1" formnovalidate formaction="/kassa/{p["slug"]}#rabatt">Använd</button>{code}</div>'
         f'<h2 class="d">4. Betalning</h2><p>{"Du betalar tryggt hos Stripe i nästa steg." if pays else "I testläget hoppar vi över betalningen."}</p><button class="btn xl">Betala {kr(c["total"])}</button>'
-        f'<p class="mut sm" style="margin-top:16px">Du har 14 dagars ångerrätt.{" Vi hör av oss när allt är klart att hämta." if live else ""}</p></form>'
+        f'<p class="mut sm" style="margin-top:16px">{returns.short(x)}{" Vi hör av oss när allt är klart att hämta." if live else ""}</p></form>'
         f'<aside class="r"><div class="it"><div class="im">{pic(p)}</div><div><h3 class="d">{esc(p["name"])}</h3><p class="sm" style="margin-top:6px">{esc(p["size"])}</p></div></div>'
         f'<ul class="spec" style="--line:#141514">{f"<li><span>30-dagarspris</span><b class=\"b\"><s>{kr(was)}</s></b></li>" if was else ""}'
         f'<li><span>{"Reapris" if was else "Pris"}</span><b class="b">{kr(now["price"])}</b></li><li><span>Hämta i butik</span><b class="b">0 kr</b></li>'
@@ -561,6 +561,8 @@ def shop_get(x, path: str, q: Query, kod: str = "", kop: str = "") -> Page:
         return after_payment(x, path, q)
     if path == "/kontakt":
         return contact(x, q)
+    if path in returns.PAGES:
+        return returns.get(x, path, q, simple)
     if m := re.fullmatch(r"/(produkt|kassa)/([a-z0-9-]+)", path):
         p = by_slug(x, m[2])
         mine = orders.mine(x, kop, p["id"]) if kop and p else None
@@ -626,6 +628,8 @@ def shop_post(x, path: str, b: Query, kop: str = "") -> Page:
     f = {"namn": t("namn", 100), "telefon": t("telefon", 30), "epost": t("epost", 200), "ort": t("ort", 60), "butik": t("butik", 60), "kod": t("kod", 30)}
     if path == "/fraga":
         return question(x, b, f, t("meddelande", 3000))
+    if path in returns.PAGES[1:]:
+        return returns.post(x, path, b, simple, new_order)
     if path == "/nyhetsbrev":
         if b.get("webb") or market.subscribe(x, f["epost"]):
             return Page(303, to="/nyhetsbrev?tack")

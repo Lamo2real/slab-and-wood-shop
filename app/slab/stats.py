@@ -113,9 +113,10 @@ def stats(data: dict, period: str, now) -> dict:
     def within(r, d):
         return r["from"] <= d <= r["to"]
 
-    real = [{**o, "amount": o["amount"] or 0, "day": _day(o["created"])} for o in data["orders"] if o["kind"] == "order" and not o["test"]]
+    # What was paid back is not income. An order that was paid back in full is no sale, like a cancelled one.
+    real = [{**o, "amount": (o["amount"] or 0) - (o.get("refunded") or 0), "whole": o["amount"] or 0, "day": _day(o["created"])} for o in data["orders"] if o["kind"] == "order" and not o["test"]]
     paid = [o for o in real if o["paid"]]
-    sold = [o for o in paid if o["status"] != CANCELLED]
+    sold = [o for o in paid if o["status"] != CANCELLED and not 0 < o["whole"] <= (o.get("refunded") or 0)]
     L = [o for o in sold if within(R, o["day"])]
     before = [o for o in sold if within(R["before"], o["day"])]
     first = min((o["day"] for o in real), default="")
@@ -143,7 +144,8 @@ def stats(data: dict, period: str, now) -> dict:
     for o in sold:
         times[mail(o)] = times.get(mail(o), 0) + 1
     buyers = {mail(o) for o in L} - {""}
-    gone = [o for o in paid if o["status"] == CANCELLED and within(R, o["day"])]
+    kept = {id(o) for o in sold}
+    gone = [o for o in paid if id(o) not in kept and within(R, o["day"])]
     todo = [o for o in sold if o["status"] != FETCHED]
     codes = [{**o, "amount": o["discount"]} for o in L if (o["discount"] or 0) > 0]
     active = [s for s in data["subscribers"] if s["status"] == "active"]
@@ -180,13 +182,13 @@ def stats(data: dict, period: str, now) -> dict:
         "codes": _lines(_group(codes, lambda o: "Välkomstkoder" if PERSONAL.fullmatch(o["discount_code"] or "") else o["discount_code"])),
         "repeat": {"n": sum(times[m] > 1 for m in buyers), "of": len(buyers)},
         "news": {"active": len(active), "fresh": sum(1 for s in active if s["confirmed"] and within(R, _day(s["confirmed"])))},
-        "cancelled": {"n": len(gone), "kr": _sum(gone)},
+        "cancelled": {"n": len(gone), "kr": sum(o["whole"] for o in gone)},
     }
 
 
 # What a column holds when the item lacks it, as the SQL defaults did.
 ORDER = {"kind": "", "test": 0, "paid": 0, "status": "", "created": "", "amount": None, "product_id": None, "product_name": "",
-         "wood": "", "category": "", "store": "", "city": "", "email": "", "discount": 0, "discount_code": ""}
+         "wood": "", "category": "", "store": "", "city": "", "email": "", "discount": 0, "discount_code": "", "refunded": 0}
 PRODUCT = {"id": 0, "name": "", "price": None, "stock": 0, "published": 0, "buy_online": 0, "created": ""}
 SUB = {"status": "", "confirmed": None}
 
