@@ -151,7 +151,7 @@ def _record(x, order: int, rid: str, said: dict) -> dict | None:
         ops = [put("REFUND", sk, new) if first else put("REFUND", sk, new, "#status = :was", was=r["status"])]
         # The customer still has no money, so a case that the refund closed is open again.
         case = next((c for c in reversed(x.store.query("CASE", prefix=key(order) + "#")) if c["kind"] == UNDO and c["status"] == "Klar" and not c["answer"]), None) \
-            if was and not now and not o.get("hidden") else None
+            if was and not now and back(o) >= o["amount"] and not o.get("hidden") else None
         if case:
             ops += [update("CASE", f"{key(order)}#{key(case['id'])}", "SET #status = :ny, #closed = :zero", "#status = :klar", ny="Ny", klar="Klar", zero=0),
                     _sum(o, back(o) + now - was, also=", #case = :flag", flag=UNDO)]

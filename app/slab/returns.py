@@ -187,14 +187,21 @@ def register(x, o: dict, kind: str, name: str, email: str, what: str = "", wish:
         if not c or c.get("hidden") or c["kind"] != "order":
             raise Bad("Finns inte längre", 404)
         rows = cases(x, c["id"])
-        old = next((r for r in rows if r["kind"] == kind and r["status"] == NEW and (kind == UNDO or r["what"] == what)), None)
+        old = next((r for r in rows if r["kind"] == kind and r["status"] == NEW and (kind == UNDO or (r["what"] if r["by"] == SELF else r["note"]) == what)), None)
         now = x.now()
-        if old and by != SELF and what and what not in old["note"]:  # staff add what they heard
-            note = "\n".join(filter(None, [old["note"], what]))
-            return [update("CASE", f"{key(c['id'])}#{key(old['id'])}", "SET #note = :note", "#status = :ny", note=note, ny=NEW)], {**old, "note": note}
-        if old and by == SELF and resend and (old["name"], old["email"]) != (name, email):  # a corrected address gets the receipt
-            return [update("CASE", f"{key(c['id'])}#{key(old['id'])}", "SET #name = :name, #email = :email", "#status = :ny", name=name, email=email, ny=NEW),
-                    *([] if c["test"] else [job(now, "case", 14, order=c["id"], case=old["id"])])], {**old, "name": name, "email": email}
+        if old and by != SELF:             # staff add what they heard, and an earlier day counts
+            note = old["note"] if what in old["note"] else "\n".join(filter(None, [old["note"], what]))
+            first = min(old["day"], day or js.today(now))
+            if (note, first) == (old["note"], old["day"]):
+                return [], old
+            in_time = kind == UNDO and _over(x, c, old["day"]) and not _over(x, c, first)  # the customer was told that it was too late
+            return [update("CASE", f"{key(c['id'])}#{key(old['id'])}", "SET #note = :note, #day = :day", "#status = :ny", note=note, day=first, ny=NEW),
+                    *([job(now, "case", 14, order=c["id"], case=old["id"])] if in_time and not c["test"] else [])], {**old, "note": note, "day": first}
+        # A corrected address gets the receipt, and so does the customer's own message after one that staff wrote down.
+        at = old and (old.get("at") or (now if old["by"] != SELF else 0))
+        if old and resend and (old["name"], old["email"], old.get("at") or 0) != (name, email, at):
+            return [update("CASE", f"{key(c['id'])}#{key(old['id'])}", "SET #name = :name, #email = :email, #at = :at", "#status = :ny", name=name, email=email, at=at, ny=NEW),
+                    *([] if c["test"] else [job(now, "case", 14, order=c["id"], case=old["id"])])], {**old, "name": name, "email": email, "at": at}
         if old:
             return [], old
         r = {"id": n, "order": c["id"], "kind": kind, "created": now, "name": name, "email": email, "what": what, "wish": wish, "by": by, "status": NEW, "answer": "", "closed": 0,
@@ -216,8 +223,6 @@ def answer(x, order: int, n: int, status, words: str) -> None:
         raise Bad("Ogiltig status")
     if status == NO and not words:
         raise Bad("Skriv varför, så att kunden får veta")
-    if status == NO and not terms(x)["arn"]:
-        raise Bad("Välj först under Villkor och returer om ni deltar i ARN:s prövning. Lagen kräver att kunden får veta det när ni säger nej.")
 
     def fn():
         o, rows = orders.by_id(x, order), cases(x, order)
@@ -226,6 +231,8 @@ def answer(x, order: int, n: int, status, words: str) -> None:
             raise Bad("Finns inte längre", 404)
         if r["status"] == status:
             raise Bad("Någon annan har redan svarat. Ladda om sidan.", 409)
+        if (status == NO or status == DONE and words and r["kind"] == CLAIM) and not terms(x)["arn"]:  # an answer to a claim can be a partial no
+            raise Bad("Välj först under Villkor och returer om ni deltar i ARN:s prövning. Lagen kräver att kunden får veta det när ni säger nej, även delvis.")
         now = {**r, "status": status, "answer": words, "closed": 0 if status == NEW else x.now()}
         ops = [update("CASE", f"{key(order)}#{key(n)}", "SET #status = :status, #answer = :answer, #closed = :closed", "#status = :old",
                       status=status, answer=words, closed=now["closed"], old=r["status"]), _mark(o, _flag([now if c is r else c for c in rows]))]
@@ -238,7 +245,8 @@ def answer(x, order: int, n: int, status, words: str) -> None:
 
 # ---------- mails ----------
 def _when(r: dict) -> str:
-    return _clock(r["created"]) + ", svensk tid" if r["by"] == SELF else js.sv_date(r["day"])
+    at = r.get("at") or (r["created"] if r["by"] == SELF else 0)  # staff know the day, not the minute
+    return _clock(at) + ", svensk tid" if at else js.sv_date(r["day"])
 
 
 def _said(r: dict, ref: str) -> str:
@@ -336,8 +344,8 @@ def _err(e: str) -> str:
     return f'<p class="msg" id="fel" tabindex="-1" role="alert" data-fel>{esc(e)}</p>' if e else ""
 
 
-def _undo_form(x, simple, f: dict, err="", code=200) -> Page:
-    t = terms(x)
+def _undo_form(x, simple, f: dict, err="", code=200, o: dict | None = None) -> Page:
+    t = terms(x, o)
     return simple(x, "Ångra avtalet", "Ångra avtalet här", f'<p class="lead">Fyll i uppgifterna, så visar vi vad som gäller innan du bekräftar.</p>{_err(err)}'
                   f'<form class="arende" method="post" action="/angra#fel">{ROBOT}<input type="hidden" name="t" value="{esc(f["t"])}">'
                   f'{_field("Ordernummer", "order", f["order"], most=20, ac="off")}{_field("Namn", "namn", f["namn"], ac="name")}{_field("E-post för ditt kvitto", "epost", f["epost"], "email", 200, "email")}'
@@ -399,7 +407,7 @@ def get(x, path: str, q: Query, simple) -> Page:
     o = orders.by_token(x, q.get("o"), q.get("t"))
     if o:
         f |= {"order": o["ref"], "namn": o["name"], "epost": o["email"], "t": o["token"]}
-    return (_undo_form if path == "/angra" else _claim_form)(x, simple, f)
+    return _undo_form(x, simple, f, o=o) if path == "/angra" else _claim_form(x, simple, f)
 
 
 def post(x, path: str, b: Query, simple, new_order) -> Page:
@@ -408,7 +416,7 @@ def post(x, path: str, b: Query, simple, new_order) -> Page:
     if b.get("webb"):                      # only robots fill in the hidden field
         return Page(303, to=path)
     if undo and b.get("andra") == "1":
-        return _undo_form(x, simple, f)
+        return _undo_form(x, simple, f, o=_find(x, f))
     if not f["namn"] or not ADDRESS.fullmatch(f["epost"]) or (undo and not f["order"]) or (not undo and not f["fel"]):
         return form(x, simple, f, "Fyll i alla rutor och en giltig e-postadress.", 400)
     if "://" in f["namn"] or "www." in f["namn"].lower():  # the receipt goes to a typed address, so it may not carry a link

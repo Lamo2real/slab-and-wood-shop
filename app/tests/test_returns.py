@@ -427,6 +427,55 @@ class Returns(money.Money):
         self.assertIn("Bekräfta", self.post("/angra", namn="B", order="NS-00000000", epost="b@b.se").html)
         self.assertEqual(self.post("/angra", namn="B", order="NS-00000000", epost="b@b.se", bekrafta=1).code, 200)
 
+    def test_only_a_whole_refund_opens_the_case_again(self):
+        o = self.sale()
+        self.staff("POST", f"returns/{o['id']}/case", kind="undo")
+        returns.answer(self.ctx(), o["id"], self.x.store.query("CASE")[0]["id"], "Klar", "")
+        self.fake.refund_status = "pending"
+        self.give(o, 100)
+        re = next(iter(self.fake.refunds.values()))
+        re["status"] = "failed"
+        self.hook("refund.failed", re)
+        self.assertEqual((self.now(o)["case"], self.now(o)["refunded"]), ("", 0))
+
+    def test_earlier_day_counts_after_the_web_form(self):
+        o = self.sale()
+        self.set(o, "Hämtad")
+        day = js.today(self.x.now() + 86_400_000)
+        self.time = 60 * 86_400_000
+        self.post("/angra", order=o["ref"], namn="Åsa", epost=o["email"], bekrafta=1)
+        case = lambda: self.staff("GET", f"returns/{o['id']}").body["cases"][0]
+        self.assertTrue(case()["late"])
+        self.mails()
+        for _ in range(2):
+            self.staff("POST", f"returns/{o['id']}/case", kind="undo", day=day)
+        self.assertEqual((case()["late"], case()["day"]), (False, day))
+        (to, _, text), = self.mails()
+        self.assertEqual((to, "gick ut" in text), (o["email"], False))
+
+    def test_own_message_after_the_staffs_gets_its_own_receipt(self):
+        o = self.sale()
+        self.staff("POST", f"returns/{o['id']}/case", kind="undo")
+        self.mails()
+        for _ in range(2):
+            page = self.post("/angra", order=o["ref"], namn=o["name"], epost=o["email"], bekrafta=1).html
+            self.assertRegex(page, r"kl\. \d\d:\d\d:\d\d")
+        (_, _, text), = self.mails()
+        self.assertRegex(text, r"kl\. \d\d:\d\d:\d\d")
+
+    def test_partial_no_needs_the_board_too(self):
+        o = self.sale()
+        for _ in range(2):  # saved twice is one claim
+            self.staff("POST", f"returns/{o['id']}/case", kind="claim", what="Spricka")
+        c, = self.staff("GET", f"returns/{o['id']}").body["cases"]
+        with self.assertRaisesRegex(Bad, "ARN"):
+            self.staff("PUT", f"returns/{o['id']}/case", id=c["id"], status="Klar", answer="Ni får 200 kr, inte mer.")
+        self.staff("PUT", f"returns/{o['id']}/case", id=c["id"], status="Klar", answer="")
+
+    def test_own_link_shows_the_promised_days(self):
+        o = self.sale(days=60, free=0)
+        self.assertIn("60 dagars", self.get("/angra", f"o={o['ref']}&t={o['token']}").html)
+
     # ---------- terms and time ----------
     def test_terms(self):
         for b in ({"days": 13}, {"days": ""}, {"days": 14, "arn": "kanske"}):
