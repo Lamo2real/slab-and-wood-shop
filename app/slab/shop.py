@@ -1,4 +1,5 @@
 """The customer site: design templates filled from the database."""
+import itertools
 import re
 import secrets
 import unicodedata
@@ -428,6 +429,8 @@ def dress(x, path, html, kod) -> str:
     """Adds the discount strip, sign-up popup and footer link to a finished page."""
     if path.startswith("/kassa"):
         return html
+    n = itertools.count()  # only the pictures at the top are fetched at once
+    html = re.sub(r"<main[\s\S]*</main>", lambda m: re.sub("<img ", lambda i: i[0] if next(n) < 2 else '<img loading="lazy" decoding="async" ', m[0]), html, count=1)
     html = re.sub(r'<footer[\s\S]*?href="/om-oss">[^<]*</a></li>', lambda m: m[0] + '<li><a href="/nyhetsbrev">Nyhetsbrev</a></li>', html, count=1)
     # A pretend product of a million: is the code valid at all? No id and not for sale, so no sale price can apply.
     c = market.quote(x, {"id": 0, "price": 10**6, "buy_online": 0}, kod) if kod else None

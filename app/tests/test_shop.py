@@ -511,5 +511,15 @@ class Checkout(Case):
         self.assertNotIn("Vänta tills", shop.thanks(self.x, {**o, "status": "Klar att hämta"}).html)  # the shop has called
 
 
+class Pictures(unittest.TestCase):
+    def test_only_the_first_pictures_are_fetched_at_once(self):
+        page = '<header><img src="a"></header><main>' + '<img src="b">' * 4 + '</main><footer><img src="c"></footer>'
+        with mock.patch.object(shop.market, "welcome", return_value=None):
+            html = shop.dress(None, "/", page, "")
+        self.assertEqual(html.count("<img "), 6)
+        self.assertEqual(html.count('<img loading="lazy" decoding="async" src="b">'), 2)
+        self.assertEqual(html.index("lazy"), page.index('<img src="b">') + 2 * len('<img src="b">') + len('<img loading="'))
+
+
 if __name__ == "__main__":
     unittest.main()

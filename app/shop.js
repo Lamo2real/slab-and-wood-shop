@@ -120,6 +120,7 @@ const codeBox = d => `<div class="biljett"><span>Din rabattkod</span><b>${esc(d.
 // Adds the discount strip, sign-up popup and footer link to a finished page.
 export function dress(path, html, kod) {
   if (path.startsWith('/kassa')) return html;
+  let n = 0; html = html.replace(/<main[\s\S]*<\/main>/, m => m.replace(/<img /g, i => n++ < 2 ? i : '<img loading="lazy" decoding="async" ')); // only the pictures at the top are fetched at once
   html = html.replace(/(<footer[\s\S]*?href="\/om-oss">[^<]*<\/a><\/li>)/, '$1<li><a href="/nyhetsbrev">Nyhetsbrev</a></li>');
   const c = kod && quote({ price: 1e6 }, kod); if (c?.off) html = html.replace('<div class="page">', () => `<div class="page"><div class="kodrad">Din rabattkod <b>${esc(c.code)}</b> ger ${off(c.d)}. Den dras av i kassan.</div>`);
   const w = welcome(); if (w && !c?.off && /^\/($|bordsplankor|mobler|specialtra|sortiment|prislista|produkt\/)/.test(path)) html = html.replace('</body>', () => `<aside class="pop" hidden aria-label="Välkomsterbjudande"><button class="stang" type="button" aria-label="Stäng">×</button><div class="pv"><h2 class="d">${off(w)} på ditt första köp</h2><p>Anmäl dig till vårt nyhetsbrev, så får du en rabattkod via e-post.</p>${wood(signup('p', w))}</div><div class="pt" hidden role="status"><h2 class="d">${told()[0]}</h2><p>${told()[1]}</p></div></aside></body>`);

@@ -19,7 +19,7 @@
 html{scroll-behavior:smooth}
 .rings{position:fixed;right:22px;bottom:22px;z-index:20;width:58px;height:58px;border-radius:50%;background:var(--paper);box-shadow:0 2px 12px rgba(43,33,26,.18);opacity:0;visibility:hidden;transform:scale(.85);transition:opacity .4s,transform .4s,visibility .4s}
 .rings.on{opacity:1;visibility:visible;transform:none}.rings svg{width:58px;height:58px;display:block;fill:none;stroke:var(--wood);stroke-width:1.7;stroke-linecap:round}.rings .bg{stroke:var(--line)}
-.js .rv{opacity:0;transform:translateY(16px)}.js .rv.in{opacity:1;transform:none;transition:opacity .8s ease-out,transform .9s cubic-bezier(.2,.7,.2,1);transition-delay:var(--d,0ms)}
+.js .rv{opacity:0;transform:translateY(16px)}.js .rv.in{opacity:1;transform:none;transition:opacity .4s ease-out,transform .45s cubic-bezier(.2,.7,.2,1);transition-delay:var(--d,0ms)}
 .js .twig path{stroke-dasharray:1;stroke-dashoffset:1}.js .twig.in path{stroke-dashoffset:0;transition:stroke-dashoffset 1.5s ease-out;transition-delay:var(--d,0ms)}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.js .rv,.js .rv.in,.wi,.btn,.rings{transition:none;opacity:1;transform:none}.rings:not(.on){opacity:0}.js .twig path{stroke-dashoffset:0;transition:none}}
 @container page (max-width:1180px){.home figure:first-child{min-height:600px}.home figure:not(:first-child){height:calc(300px - var(--gap)/2)}}
@@ -56,22 +56,22 @@ html{scroll-behavior:smooth}
 .w .h2o .ph{height:clamp(300px,44vh,520px);width:calc(100% - 2*var(--m));max-width:1344px;margin:0 auto;border-radius:10px}.w .h2o .ph img{object-position:50% 45%}
 @container page (max-width:700px){.w .h2o .tx{padding:44px var(--m) 32px}.w .h2o h1.d{font-size:12.6cqw}.w .h2o .lead{margin:14px 0 26px}.w .h2o .ph{height:340px}}
 
-/* the top bar follows along: logo, menu and buy button stay in reach. It gets slimmer without moving the page. */
+/* the top bar follows along: logo, menu and buy button stay in reach. On wide screens its upper edge slides out of view, so it gets slimmer without a new layout. */
 .page{overflow:clip}main :is([id],a,button,input,textarea,select,label){scroll-margin-top:88px}
-.hd{position:sticky;top:0;z-index:15;transition:height .35s cubic-bezier(.2,.7,.2,1),margin-bottom .35s cubic-bezier(.2,.7,.2,1),box-shadow .35s}.logo img{transition:width .35s cubic-bezier(.2,.7,.2,1),height .35s cubic-bezier(.2,.7,.2,1)}
-.hd.fast{height:68px;margin-bottom:20px;box-shadow:0 6px 24px rgba(43,33,26,.1)}.hd.fast .logo img{width:42px;height:42px}
-@container page (max-width:700px){.hd.fast{height:58px;margin-bottom:10px}.hd.fast .logo img{width:36px;height:36px}}
-@media (prefers-reduced-motion:reduce){.hd,.logo img{transition:none}}
+.hd{position:sticky;top:-20px;z-index:15}.hd>*{transition:translate .2s cubic-bezier(.35,0,.1,1)}
+.hd.fast{box-shadow:0 6px 24px rgba(43,33,26,.1)}.hd.fast>*{translate:0 10px}
+@container page (max-width:700px){.hd{top:0}.hd.fast>*{translate:none}}
+@media (prefers-reduced-motion:reduce){.hd,.hd>*{transition:none}}
 @media print{.hd{position:static}}
 @container page (max-width:380px){.card .btn .wi{display:none}.card .btn{font-size:13px;letter-spacing:-.01em;padding:0 4px}.hd{gap:8px}}
 
 /* buy and menu, pulled down beside the tree stamp while scrolling */
-.dock{position:fixed;right:92px;bottom:22px;z-index:19;height:58px;padding:6px;display:flex;align-items:center;gap:4px;border-radius:14px;visibility:hidden;will-change:transform;--q:0}.dock.on{visibility:visible}
-.dock:before{content:"";position:absolute;inset:0;border-radius:14px;background:var(--paper);box-shadow:0 4px 22px rgba(43,33,26,.24);opacity:var(--q)}
+.dock{position:fixed;right:92px;bottom:22px;z-index:19;height:58px;padding:6px;display:flex;align-items:center;gap:4px;border-radius:14px;visibility:hidden;will-change:transform;transform-origin:100% 50%}.dock.on{visibility:visible}
+.dock:before{content:"";position:absolute;inset:0;border-radius:14px;background:var(--paper);box-shadow:0 4px 22px rgba(43,33,26,.24)}
 .dock>a{position:relative}.dock .btn{height:46px;padding:0 20px;font-size:16px}.dock .menu{display:flex;height:46px;padding:0 14px;font-size:16px}
 .away{visibility:hidden}.docked .rings{opacity:1;visibility:visible;transform:none}
-.nav>a:not(.btn){transition:transform .5s cubic-bezier(.65,0,.2,1)}.docked .nav>a:not(.btn){transform:translateX(158px)}
-.hd{transition:height .35s cubic-bezier(.2,.7,.2,1),margin-bottom .35s cubic-bezier(.2,.7,.2,1),box-shadow .35s,transform .45s cubic-bezier(.65,0,.2,1)}
+.docked .nav>a:not(.btn){transform:translateX(158px)}
+.hd{transition:transform .24s cubic-bezier(.35,0,.1,1)}.slim .hd{will-change:transform}
 html:not(.slim) .dock .menu{display:none}.lift .ft{padding-bottom:104px}
 .slim.docked .hd:not(:has(.logo:focus-visible)){transform:translateY(-110%);box-shadow:none}
 @media (max-width:700px){.dock{right:74px;bottom:10px}.lift .ft{padding-bottom:88px}}
@@ -81,8 +81,8 @@ html:not(.slim) .dock .menu{display:none}.lift .ft{padding-bottom:104px}
 /* the plus spins a quarter turn: quick start, soft stop, and the same way back */
 .plus{transition:transform .4s cubic-bezier(.5,0,.1,1)}a:hover .plus,a:focus-visible .plus,a:active .plus{transform:rotate(90deg)}a:hover .minus,a:focus-visible .minus,a:active .minus{transform:rotate(180deg)}
 @media (prefers-reduced-motion:reduce){.plus,.hd,.nav>a:not(.btn){transition:none}a:hover .plus{transform:none}}
-.dock .btn{gap:0}.dock .btn .wi{margin-right:10px}.dock .menu{padding:0 calc(14px*var(--q)) 0 14px}
-@media (min-width:380px) and (max-width:700px){.dock .desk-i{display:inline-block;overflow:hidden;white-space:nowrap;max-width:calc(66px*var(--q));opacity:var(--q)}}
+.dock .btn{gap:0}.dock .btn .wi{margin-right:10px}
+@media (min-width:380px) and (max-width:700px){.dock .desk-i{display:inline-block;overflow:hidden;white-space:nowrap;max-width:66px}}
 @media print{.dock,.rings,.pop{display:none}.docked .hd,.slim.docked .hd:not(:has(.logo:focus-visible)){transform:none;transition:none}}
 
 /* sale: ordinary price struck through, the new one larger and white, on a dark wooden tag */
@@ -102,8 +102,8 @@ html:not(.slim) .dock .menu{display:none}.lift .ft{padding-bottom:104px}
 :is(.u,.crumb a,.ft a,.card h3 a,.store a:not(.btn),p a:not(.btn),li>a.b):hover{color:var(--wood);text-decoration:underline;text-decoration-thickness:2px}
 :is(.u,.crumb a,.ft a,.card h3 a,.store a:not(.btn),p a:not(.btn),li>a.b):active{background:rgba(107,66,38,.3);box-shadow:0 0 0 5px rgba(107,66,38,.3);transition-duration:.06s}
 .ft a:hover{color:var(--ink)}.note .u:hover{color:var(--ink)}
-.logo,.menu,.chip,.tile,.cta,.stang,.rings{transition:color .2s,background-color .25s,border-color .25s,box-shadow .25s,scale .4s cubic-bezier(.3,1.6,.5,1)}.rings{transition:opacity .4s,transform .4s,visibility .4s,box-shadow .25s,scale .4s cubic-bezier(.3,1.6,.5,1)}
-.nav>a:not(.btn){transition:transform .5s cubic-bezier(.65,0,.2,1),color .2s,border-color .25s,scale .4s cubic-bezier(.3,1.6,.5,1)}
+.logo,.menu,.chip,.tile,.cta,.stang,.rings{transition:translate .2s cubic-bezier(.35,0,.1,1),color .2s,background-color .25s,border-color .25s,box-shadow .25s,scale .4s cubic-bezier(.3,1.6,.5,1)}.rings{transition:opacity .24s,transform .24s,visibility .24s,box-shadow .25s,scale .4s cubic-bezier(.3,1.6,.5,1)}
+.nav>a:not(.btn){transition:transform .24s cubic-bezier(.35,0,.1,1),color .2s,border-color .25s,scale .4s cubic-bezier(.3,1.6,.5,1)}
 .nav>a:not(.btn):hover{color:var(--wood);border-color:var(--wood)}.menu:hover,.logo:hover,.stang:hover{color:var(--wood)}.stang:hover{scale:1.2}
 .chip.on:hover{background:#4A3A2D}.chip:not(.on):hover{background:var(--birch)!important;border-color:var(--wood)!important}.rings:hover{box-shadow:0 4px 20px rgba(43,33,26,.38);scale:1.07}
 :is(.logo,.menu,.chip,.stang,.rings,.nav>a:not(.btn)):active{scale:.93;transition-duration:.06s}
