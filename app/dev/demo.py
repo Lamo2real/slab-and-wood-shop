@@ -16,15 +16,24 @@ DATA = BASE / "data-demo"
 
 
 class PretendStripe(BaseHTTPRequestHandler):
-    """Every payment page is paid at once and leads straight back to the shop."""
+    """Every payment page is paid at once and leads straight back to the shop. Every refund succeeds."""
     protocol_version = "HTTP/1.1"
     disable_nagle_algorithm = True
     pages: dict = {}
+    back: list = []
 
     def answer(self):
         b = Query(self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode())
         m = re.search(r"sessions(?:/(\w+))?(/expire)?\Z", self.path)
-        if m and m[1]:
+        if self.path.startswith("/v1/refunds"):
+            pi = b.get("payment_intent") or Query(self.path.partition("?")[2]).get("payment_intent")
+            if self.command == "GET":
+                o = {"data": [r for r in self.back if r["payment_intent"] == pi]}
+            elif o := self.pages.get(js.string(pi).removeprefix("pi_")) and {
+                    "id": f"re_{len(self.back) + 1}", "status": "succeeded", "amount": js.ident(b.get("amount")), "payment_intent": pi,
+                    "metadata": {"refund": b.get("metadata[refund]")}}:
+                self.back.append(o)
+        elif m and m[1]:
             o = self.pages.get(m[1])
             if o and m[2]:
                 o["status"] = "expired"
@@ -33,7 +42,7 @@ class PretendStripe(BaseHTTPRequestHandler):
             o = self.pages[id] = {
                 "id": id, "url": b.get("success_url"), "status": "complete", "payment_status": "paid",
                 "amount_total": js.ident(b.get("line_items[0][price_data][unit_amount]")), "currency": "sek",
-                "client_reference_id": b.get("client_reference_id")}
+                "client_reference_id": b.get("client_reference_id"), "payment_intent": "pi_" + id}
         data = js.dumps(o or {"error": {"message": "saknas"}}).encode()
         self.send_response(200 if o else 404)
         self.send_header("Content-Type", "application/json")

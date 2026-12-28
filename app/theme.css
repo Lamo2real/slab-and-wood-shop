@@ -120,7 +120,7 @@ label.opt{transition:background-color .2s,box-shadow .2s,scale .4s cubic-bezier(
 
 /* returns: the links that must be easy to find on every page, and the pages behind them */
 .ft .law{display:flex;flex-wrap:wrap;gap:12px 32px;margin-top:48px;font-size:16px}.ft .law a{text-decoration:underline;font-weight:600;padding:6px 0}.ft .law+.end{margin-top:20px}
-.arende{display:grid;gap:20px;margin:28px 0;max-width:560px}.arende .btn{justify-self:start}.arende select{display:block;width:100%;height:52px;border:1px solid var(--sage-deep);border-radius:0;background:var(--paper);padding:0 12px;font:inherit;color:var(--ink)}
+.arende{display:grid;gap:20px;margin:28px 0;max-width:560px}.arende .btn{justify-self:start}.arende select{display:block;width:100%;height:52px;border:1px solid #8d8371;border-radius:8px;background:#fffdf8;padding:0 14px;font:inherit;color:var(--ink)}
 .arende+p,.arende~p{margin-top:10px}.val{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:16px}.vk{margin-top:44px}.vk h2.d{font-size:28px;margin-bottom:12px}.vk p{margin-bottom:12px;max-width:66ch}
-.kvitto{border:2px solid var(--ink);padding:18px 20px;margin:24px 0;overflow-wrap:anywhere}
-@media (max-width:700px){.arende .btn{justify-self:stretch}.ft .law{flex-direction:column;gap:2px;margin-top:32px}}
+.kvitto~p{margin-bottom:12px}.kvitto{border:2px solid var(--ink);padding:18px 20px;margin:24px 0;overflow-wrap:anywhere}
+@media (max-width:700px){.arende .btn{justify-self:stretch;justify-content:center;padding-left:14px;padding-right:14px;gap:12px}.ft .law{flex-direction:column;gap:2px;margin-top:32px}}
