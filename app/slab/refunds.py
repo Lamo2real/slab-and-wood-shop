@@ -4,6 +4,7 @@ A refund is written down before Stripe is asked, so a lost answer or a second cl
 says about it later, also about refunds made in Stripe's own app, is read from Stripe again and never guessed."""
 from __future__ import annotations
 
+import re
 import secrets
 
 from slab import js, orders, stripe
@@ -13,6 +14,7 @@ from slab.orders import WAITING
 from slab.store import Op, delete, job, key, put, update
 from slab.stripe import StripeError
 
+UNDO = "Ångrat köp"                        # the kind of case, also used in returns.py
 ASKED = "asked"                            # written down, but Stripe has not answered yet
 GONE = ("failed", "canceled")              # the money stayed with the shop
 OPEN = (ASKED, "pending", "requires_action")
@@ -35,9 +37,9 @@ def left(o: dict) -> int:
     return (o["amount"] or 0) - back(o) if o["kind"] == "order" and o["status"] != WAITING and (o["paid"] or o["pay"] == "Test") else 0
 
 
-def _sum(o: dict, new: int, cond: str = "", **vals) -> Op:
+def _sum(o: dict, new: int, cond: str = "", also: str = "", **vals) -> Op:
     old = "#refunded = :old" if back(o) else "attribute_not_exists(#refunded) OR #refunded = :old"
-    return update("ORDER", key(o["id"]), "SET #refunded = :new", f"({old}) AND {cond}" if cond else old, new=new, old=back(o), **vals)
+    return update("ORDER", key(o["id"]), "SET #refunded = :new" + also, f"({old}) AND {cond}" if cond else old, new=new, old=back(o), **vals)
 
 
 def _sk(r: dict) -> str:
@@ -49,6 +51,8 @@ def give(x, o: dict, amount, seen, by: str) -> dict:
     kr, rid = whole(amount, "Beloppet"), secrets.token_hex(8)
     if kr < 1:
         raise Bad("Beloppet måste vara minst 1 kr")
+    if o["pay"] != "Test" and left(o) > 0:
+        sync(x, o)                         # money may have been paid back in Stripe's own app: then `seen` below is too old
 
     def fn():
         c = orders.by_id(x, o["id"])
@@ -137,15 +141,27 @@ def _record(x, order: int, rid: str, said: dict) -> dict | None:
         first = not r                      # made in Stripe's own app
         r = r or {"id": rid, "order": order, "amount": -(-int(said.get("amount") or 0) // 100), "created": x.now(), "by": "Stripe", "status": "canceled"}
         new, sk = {**r, **news}, f"{key(order)}#{rid}"
+        if o["test"]:
+            new["ttl"] = x.now() // 1000 + 30 * 86400
         was, now = (0 if s in GONE else r["amount"] for s in (r["status"], status))
+        # The customer hears it once, and not while Stripe waits for the shop's money.
+        tell = r["by"] != "Stripe" and not r.get("told") and (status == "succeeded" or status == "pending" and news["why"] != "insufficient_funds")
+        if tell:
+            new["told"] = 1
         ops = [put("REFUND", sk, new) if first else put("REFUND", sk, new, "#status = :was", was=r["status"])]
-        if was != now:
+        # The customer still has no money, so a case that the refund closed is open again.
+        case = next((c for c in reversed(x.store.query("CASE", prefix=key(order) + "#")) if c["kind"] == UNDO and c["status"] == "Klar" and not c["answer"]), None) \
+            if was and not now and not o.get("hidden") else None
+        if case:
+            ops += [update("CASE", f"{key(order)}#{key(case['id'])}", "SET #status = :ny, #closed = :zero", "#status = :klar", ny="Ny", klar="Klar", zero=0),
+                    _sum(o, back(o) + now - was, also=", #case = :flag", flag=UNDO)]
+        elif was != now:
             ops.append(_sum(o, back(o) + now - was))
         ops.append(put("REFUNDING", sk, {"id": rid, "order": order}, cond="") if status in OPEN else delete("REFUNDING", sk))
-        if not o["test"] and not o.get("hidden"):
-            if r["status"] == ASKED and now:
+        if not o["test"]:
+            if tell and not o.get("hidden"):
                 ops.append(job(x.now(), "refund", 14, order=order, refund=rid))
-            if was and not now:
+            if was and not now:            # also when the order is removed: somebody is still owed the money
                 ops.append(job(x.now(), "refund_failed", 14, order=order, refund=rid))
         return ops, new
     r = _tx(x, fn)
@@ -199,6 +215,10 @@ def sweep(x) -> None:
 
 
 def webhook(x, thing: dict) -> None:
-    o = orders.by_session(x, js.string(thing.get("payment_intent")))
+    pi = js.string(thing.get("payment_intent"))
+    o = orders.by_session(x, pi)
+    if not o and re.fullmatch(r"pi_[A-Za-z0-9_]{1,200}", pi):  # paid before the number was kept
+        page = next(iter(stripe._call(x, "GET", "checkout/sessions?payment_intent=" + pi).get("data") or []), None)
+        o = orders.by_session(x, js.string(page["id"])) if page else None
     if o:
         sync(x, o)

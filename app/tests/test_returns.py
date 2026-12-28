@@ -236,7 +236,7 @@ class Returns(money.Money):
             self.assertIn("Vi har fått ditt meddelande", self.post("/angra", namn="Bo", bekrafta=1, **f).html)
         self.assertFalse(self.x.store.query("CASE"))
         self.assertIn("ÅNGRAT KÖP", next(q for q in self.x.store.query("ORDER") if q["kind"] == "question")["message"])
-        self.assertEqual(self.jobs(), ["case", "case", "question_shop", "question_shop"])
+        self.assertEqual(self.jobs(), ["case", "case", "case_shop", "case_shop"])
         self.assertEqual({to for to, _, _ in self.mails()}, {"annan@example.test", "b@example.test", "butik@example.test"})
 
     def test_claim(self):
@@ -246,6 +246,7 @@ class Returns(money.Money):
         self.assertEqual((self.now(o)["case"], orders.listing(self.ctx())[0]["case"]), (returns.CLAIM, returns.CLAIM))
         for bad in ({"fel": ""}, {"epost": "x"}, {"namn": ""}, {"namn": "https://spam.test"}):
             self.assertEqual(self.post("/reklamera", **{"namn": "A", "epost": "a@b.se", "fel": "x", **bad}).code, 400)
+        self.assertEqual(self.post("/angra", order="x", namn="A", epost="b@c.se", andra=1).code, 200)
         self.assertEqual([self.post("/reklamera", namn="A", epost="a@b.se", fel=str(i)).code for i in range(6)], [200] * 5 + [429])
         self.assertEqual(self.post("/reklamera", webb="x").code, 303)
 
@@ -253,8 +254,9 @@ class Returns(money.Money):
         o = self.sale()
         self.post("/reklamera", order=o["ref"], namn="Åsa", epost=o["email"], fel="Repa")
         c, path = self.staff("GET", f"returns/{o['id']}").body["cases"][0], f"returns/{o['id']}/case"
-        with self.assertRaises(Bad):
-            self.staff("PUT", path, id=c["id"], status="Nekad", answer="")
+        for words in ("", "Nej."):  # no reason; no choice about ARN yet
+            with self.assertRaisesRegex(Bad, "ARN" if words else "Skriv varför"):
+                self.staff("PUT", path, id=c["id"], status="Nekad", answer=words)
         with self.assertRaises(Bad):
             orders.remove(self.ctx(), self.set(o, "Hämtad"))
         self.staff("PUT", "terms", days=30, arn="nej", company="Provbolaget AB")
@@ -281,6 +283,149 @@ class Returns(money.Money):
         page = self.post("/angra", order=o["ref"], namn="Åsa", epost=o["email"], bekrafta=1).html
         self.assertIn("testorder", page)
         self.assertEqual(self.jobs(), [])
+
+    # ---------- found in the review ----------
+    def test_refund_at_stripe_before_this_existed(self):
+        for told in (True, False):  # with and without Stripe's message about it
+            with self.subTest(told=told):
+                self.stock(1)
+                o = self.sale(epost=f"k{told}@example.test")
+                self.x.store.write(update("ORDER", key(o["id"]), "SET #intent = :e", e=""))
+                self.x.store.purge([("CS#pi_" + o["session"], "-")])
+                re = self.fake.refunds["re_x"] = {"id": "re_x", "amount": 40000, "status": "succeeded", "payment_intent": "pi_" + o["session"], "metadata": {}}
+                if told:
+                    self.hook("refund.created", re)
+                    self.assertEqual(self.now(o)["refunded"], 400)
+                with self.assertRaises(Bad) as e:
+                    self.give(o, 400, 0)
+                self.assertEqual((e.exception.http, self.now(o)["refunded"], self.posted()), (409, 400, []))
+
+    def test_failed_refund_opens_the_case_again(self):
+        o = self.sale()
+        self.post("/angra", order=o["ref"], namn="Åsa", epost=o["email"], bekrafta=1)
+        self.fake.refund_status = "pending"
+        self.staff("POST", f"returns/{o['id']}/refund", amount=o["amount"], seen=0, restock=True)
+        self.assertEqual(self.now(o)["case"], "")
+        re = next(iter(self.fake.refunds.values()))
+        re["status"] = "failed"
+        self.hook("refund.failed", re)
+        c = self.staff("GET", f"returns/{o['id']}").body
+        self.assertEqual((self.now(o)["case"], c["cases"][0]["status"], c["left"]), (returns.UNDO, "Ny", o["amount"]))
+
+    def test_failed_refund_of_a_removed_order_is_told(self):
+        o = self.sale()
+        self.give(o, 500)
+        orders.remove(self.ctx(), self.set(o, "Hämtad"))
+        re = next(iter(self.fake.refunds.values()))
+        re["status"] = "failed"
+        self.mails()
+        self.hook("refund.failed", re)
+        (to, _, text), = self.mails()
+        self.assertEqual((to, "500 kr" in text, "#/orders" in text), ("butik@example.test", True, False))
+
+    def test_customer_hears_when_the_money_leaves(self):
+        o = self.sale()
+        self.fake.refund_status = "pending"
+        real = refunds._ask
+        with mock.patch.object(refunds, "_ask", lambda *a: {**real(*a), "pending_reason": "insufficient_funds"}):
+            self.give(o, 500)
+        self.assertEqual(self.jobs(), [])
+        re = next(iter(self.fake.refunds.values()))
+        re["status"] = "succeeded"
+        self.hook("refund.updated", re), self.hook("refund.updated", re)
+        self.assertEqual(self.jobs(), ["refund"])
+
+    def test_reopen_and_refund_at_the_same_moment(self):
+        o = self.sale()
+        self.set(o, CANCELLED)
+        real, once = orders._take_again, []
+
+        def slow(*a):
+            if not once:
+                once.append(self.give(o, o["amount"]))
+            return real(*a)
+        with mock.patch.object(orders, "_take_again", slow), self.assertRaisesRegex(Bad, "återbetalda"):
+            self.set(o, "Ny")
+        self.assertEqual(self.now(o)["status"], CANCELLED)
+
+    def test_remove_and_claim_at_the_same_moment(self):
+        o = self.sale()
+        self.set(o, "Hämtad")
+        real, once = orders._one_less_order, []
+
+        def slow(*a):
+            if not once:
+                once.append(self.post("/reklamera", order=o["ref"], namn="Åsa", epost=o["email"], fel="Repa").code)
+            return real(*a)
+        with mock.patch.object(orders, "_one_less_order", slow), self.assertRaisesRegex(Bad, "väntar på svar"):
+            orders.remove(self.ctx(), o["id"])
+        self.assertEqual((once, self.now(o)["hidden"]), ([200], 0))
+
+    def test_collected_before_the_day_was_kept(self):
+        o = self.sale()
+        self.set(o, "Hämtad")
+        self.x.store.write(update("ORDER", key(o["id"]), "SET #collected = :z", z=0))
+        page = self.post("/angra", order=o["ref"], namn="Åsa", epost=o["email"], bekrafta=1).html
+        self.assertIn("Lämna eller skicka tillbaka varan", page)
+        self.assertTrue(self.staff("GET", f"returns/{o['id']}").body["fetched"])
+
+    def test_too_late_is_said_before_and_after(self):
+        o = self.sale()
+        self.set(o, "Hämtad")
+        self.time = 100 * 86_400_000
+        f = {"order": o["ref"], "namn": "Åsa", "epost": o["email"]}
+        for more in ({}, {"bekrafta": 1}):
+            self.assertIn("gick ut den", self.post("/angra", **f, **more).html)
+        mails = {to: t for to, _, t in self.mails()}
+        self.assertIn("Skicka inte tillbaka", mails[o["email"]])
+        self.assertNotIn("Betala tillbaka senast", mails["butik@example.test"])
+
+    def test_day_the_customer_called(self):
+        o = self.sale()
+        self.set(o, "Hämtad")
+        self.time = 40 * 86_400_000
+        path, called = f"returns/{o['id']}/case", js.today(self.x.now() - 39 * 86_400_000)
+        for bad in ("2020-01-01", js.today(self.x.now() + 86_400_000), "igår"):
+            with self.assertRaisesRegex(Bad, "Välj en dag"):
+                self.staff("POST", path, kind="undo", day=bad)
+        self.staff("POST", path, kind="undo", day=called, what="Ringde, sur")
+        self.staff("POST", path, kind="undo", what="Kommer torsdag")
+        c, = self.staff("GET", f"returns/{o['id']}").body["cases"]
+        self.assertEqual((c["late"], c["day"], c["note"]), (False, called, "Ringde, sur\nKommer torsdag"))
+        text = next(t for to, _, t in self.mails() if to == o["email"])
+        self.assertIn(js.sv_date(called), text)
+        self.assertNotIn("sur", text)
+
+    def test_promise_lasts(self):
+        self.staff("PUT", "terms", days=60, free="1")
+        store = self.x.rows("STORE")[0]["city"] if "city" in self.x.rows("STORE")[0] else self.x.rows("STORE")[0]["name"]
+        self.post("/kassa/" + self.p["slug"], butik=store, namn="Åsa", telefon="070", epost="kund@example.test", ort="Nyköping", pris=self.p["price"])
+        o = next(o for o in self.x.store.query("ORDER") if o["kind"] == "order")
+        self.assertEqual((o["days"], o["free"]), (60, 1))
+        self.staff("PUT", "terms", days=14)
+        self.set(o, "Hämtad")
+        d = self.staff("GET", f"returns/{o['id']}").body
+        self.assertEqual((d["days"], d["free"], d["last"]), (60, 1, returns.last_day(self.now(o)["collected"], 60)))
+        self.assertIn("60 dagars", returns.written(self.x, self.now(o)))
+
+    def test_corrected_address_gets_the_receipt(self):
+        o = self.sale()
+        f = {"order": o["ref"], "t": o["token"], "namn": "Åsa", "bekrafta": 1}
+        self.post("/angra", epost="fel@example.test", **f)
+        self.assertIn("ratt@example.test", self.post("/angra", epost="ratt@example.test", **f).html)
+        self.assertIn("ratt@example.test", [to for to, _, _ in self.mails()])
+        self.assertEqual(len(self.x.store.query("CASE")), 1)
+
+    def test_strangers_cannot_use_the_mailbox(self):
+        self.post("/reklamera", namn="evil.test/pay", epost="offer@example.test", order="NS-EVIL.TEST", fel="Logga in: https://evil.test")
+        text = next(t for to, _, t in self.mails() if to == "offer@example.test")
+        self.assertNotIn("evil", text.lower())
+        o = self.sale()
+        for i in range(45):
+            last = self.post("/reklamera", namn="A", epost=f"a{i}@b.se", fel="x").code
+        self.assertEqual((last, self.post("/reklamera", namn="Åsa", order=o["ref"], epost=o["email"], fel="Repa").code), (429, 200))
+        self.assertIn("Bekräfta", self.post("/angra", namn="B", order="NS-00000000", epost="b@b.se").html)
+        self.assertEqual(self.post("/angra", namn="B", order="NS-00000000", epost="b@b.se", bekrafta=1).code, 200)
 
     # ---------- terms and time ----------
     def test_terms(self):

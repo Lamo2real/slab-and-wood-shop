@@ -11,18 +11,19 @@ from slab import js, mail, orders, refunds
 from slab.check import Bad, text, whole
 from slab.conf import log
 from slab.letters import esc
-from slab.orders import CANCELLED, WAITING
+from slab.orders import CANCELLED, FETCHED, WAITING
 from slab.store import job, key, put, update
 from slab.wire import ApiResult, Page, Query
 
 PHONE, MAIL = "070-781 80 46", "info@slabandwoodshop.se"
 ARN = "Allmänna reklamationsnämnden (ARN), Box 174, 101 23 Stockholm, www.arn.se"
-UNDO, CLAIM = "Ångrat köp", "Reklamation"
+UNDO, CLAIM = refunds.UNDO, "Reklamation"
 NEW, DONE, NO = "Ny", "Klar", "Nekad"
+SELF = "Kunden"                            # who wrote the message; otherwise the name of the staff
 WISHES = ("Laga varan", "Byta varan", "Lägre pris", "Pengarna tillbaka", "Vet inte än")
 PAGES = ("/kopvillkor", "/angra", "/reklamera")
 MAILS = ("case", "case_shop", "case_answer", "refund", "refund_failed")
-HOUR, DAY = 3_600_000, 86_400_000
+HOUR = 3_600_000
 ADDRESS = re.compile(f"[^{js.WS}@]+@[^{js.WS}@]+\\.[^{js.WS}@]+")
 
 # ---------- the terms ----------
@@ -34,9 +35,10 @@ FORM = ("Fyll i och skicka tillbaka formuläret bara om du vill ångra köpet.",
         "Konsumentens/konsumenternas namnteckning (bara om formuläret skickas på papper):", "Datum:", "* Stryk det som inte är tillämpligt.")
 
 
-def terms(x) -> dict:
+def terms(x, o: dict | None = None) -> dict:
+    """With an order: what was promised when it was bought, also if the shop has changed its terms since."""
     row = x.conf("terms")
-    return {k: row.get(k, v) for k, v in DEFAULT.items()}
+    return {k: row.get(k, v) for k, v in DEFAULT.items()} | ({"days": o["days"], "free": o["free"]} if o and o.get("days") else {})
 
 
 def _save_terms(x, b: dict) -> None:
@@ -66,14 +68,14 @@ def short(x) -> str:
             f'{esc(_freight(t))} <a class="u" href="/kopvillkor">Alla villkor och ångerblankett</a>')
 
 
-def rights(x, link: str = "") -> list[tuple[str, list[str]]]:
+def rights(x, link: str = "", o: dict | None = None) -> list[tuple[str, list[str]]]:
     """Headings with paragraphs, for the page and for the order mail: the customer must also get them in writing."""
-    t = terms(x)
+    t = terms(x, o)
     days = f"Du har {t['days']} dagars ångerrätt. " + ("Lagen ger dig 14 dagar, resten bjuder vi på. " if t["days"] > 14 else "")
     who = ", ".join(filter(None, [t["company"], t["address"]])) or "Näfveqvarns Slab & Wood Shop"
     return [
         ("Ångerrätt", [
-            days + "Tiden räknas från dagen efter att du hämtade varan. Slutar den på en helgdag gäller nästa vardag. Du kan också ångra dig innan du har hämtat. Du behöver inte säga varför.",
+            days + "Tiden räknas från dagen efter att du hämtade varan. Är sista dagen en lördag, söndag, helgdag, midsommarafton, julafton eller nyårsafton gäller nästa vardag. Du kan också ångra dig innan du har hämtat. Du behöver inte säga varför.",
             f"Ångra köpet med länken Ångra avtalet här längst ned på butikens sidor{': ' + link if link else '.'} Du får ett kvitto med tiden för ditt meddelande. "
             f"Du kan också ringa {PHONE}, mejla {MAIL}, säga till i butiken eller använda ångerblanketten längre ned.",
             "Det räcker att du hör av dig innan tiden har gått ut."]),
@@ -86,7 +88,7 @@ def rights(x, link: str = "") -> list[tuple[str, list[str]]]:
             "Har du hämtat varan får vi vänta tills vi har fått tillbaka den eller du har visat att den är skickad."]),
         ("Undantag", ["Ångerrätten gäller inte varor som vi tillverkar efter dina önskemål. Det säger vi till om innan du beställer."]),
         ("Fel på varan", [
-            "Du kan reklamera ett fel som fanns när du fick varan i tre år. Hör av dig så snart du kan. Inom två månader från att du märkte felet är alltid i tid.",
+            "Du kan reklamera i tre år från att du fick varan. Det gäller fel som fanns redan då. Hör av dig så snart du kan. Gör du det inom två månader från att du märkte felet är det alltid i tid.",
             f"Använd sidan Reklamera{': ' + link.split('/angra')[0] + '/reklamera' if link else ''}, ring {PHONE}, mejla {MAIL} eller kom till en butik. "
             f"Adress för reklamationer: {t['address'] or _stores(x)}.",
             "Är felet vårt ansvar kostar det dig inget. Vi lagar eller byter varan. Går inte det kan du få lägre pris eller pengarna tillbaka. Vi betalar även för transporten."]),
@@ -98,7 +100,7 @@ def rights(x, link: str = "") -> list[tuple[str, list[str]]]:
 
 def written(x, o: dict) -> str:
     """For the order mail. tests/parity.py knows the first line."""
-    return "Villkor för ditt köp\n\n" + "\n\n".join(f"{h.upper()}\n" + "\n".join(p) for h, p in _intro(x) + rights(x, _own(x, "/angra", o)))
+    return "Villkor för ditt köp\n\n" + "\n\n".join(f"{h.upper()}\n" + "\n".join(p) for h, p in _intro(x) + rights(x, _own(x, "/angra", o), o))
 
 
 def _own(x, path: str, o: dict) -> str:
@@ -113,7 +115,7 @@ def _intro(x) -> list[tuple[str, list[str]]]:
             ("Köp och hämtning", [
                 "Priserna i webbutikens kassa är i svenska kronor och inklusive moms. Du betalar med de betalsätt som visas hos Stripe.",
                 "Varan hämtas i den butik du väljer. Vi levererar inte. " + (t["ready"] or "Vi hör av oss när den är klar att hämta.")
-                + " Har vi inte kommit överens om annat är det senast 30 dagar efter köpet.", *filter(None, [t["extra"]])])]
+                + " Den ska vara klar senast 30 dagar efter köpet, om vi inte har kommit överens om något annat.", *filter(None, [t["extra"]])])]
 
 
 # ---------- deadlines ----------
@@ -138,6 +140,12 @@ def last_day(from_ms: int, days: int) -> str:
     while _free_day(d):
         d += timedelta(1)
     return d.isoformat()
+
+
+def _over(x, o: dict | None, day: str) -> str:
+    """The last day to undo, if the message came after it."""
+    end = last_day(o["collected"], terms(x, o)["days"]) if o and o.get("collected") else ""
+    return end if end and day > end else ""
 
 
 def _clock(ms: int) -> str:
@@ -169,9 +177,10 @@ def _mark(o: dict, flag: str):
     return update("ORDER", key(o["id"]), "SET #case = :flag", f"#hidden = :zero AND {old}", flag=flag, zero=0, old=o.get("case") or "")
 
 
-def register(x, o: dict, kind: str, name: str, email: str, what: str = "", wish: str = "", by: str = "Kunden") -> dict:
-    """Saves the message before any mail is tried. Undoing the same purchase twice is one message."""
-    n = x.store.next_id("case")
+def register(x, o: dict, kind: str, name: str, email: str, what: str = "", wish: str = "", by: str = SELF, day: str = "") -> dict:
+    """Saves the message before any mail is tried. Undoing the same purchase twice is one message.
+    day: when the customer told the staff, if that was not today."""
+    n, resend = x.store.next_id("case"), by == SELF and x.store.allow(f"r!{o['id']}", 10, HOUR, sliding=False)
 
     def fn():
         c = orders.by_id(x, o["id"])
@@ -179,10 +188,19 @@ def register(x, o: dict, kind: str, name: str, email: str, what: str = "", wish:
             raise Bad("Finns inte längre", 404)
         rows = cases(x, c["id"])
         old = next((r for r in rows if r["kind"] == kind and r["status"] == NEW and (kind == UNDO or r["what"] == what)), None)
+        now = x.now()
+        if old and by != SELF and what and what not in old["note"]:  # staff add what they heard
+            note = "\n".join(filter(None, [old["note"], what]))
+            return [update("CASE", f"{key(c['id'])}#{key(old['id'])}", "SET #note = :note", "#status = :ny", note=note, ny=NEW)], {**old, "note": note}
+        if old and by == SELF and resend and (old["name"], old["email"]) != (name, email):  # a corrected address gets the receipt
+            return [update("CASE", f"{key(c['id'])}#{key(old['id'])}", "SET #name = :name, #email = :email", "#status = :ny", name=name, email=email, ny=NEW),
+                    *([] if c["test"] else [job(now, "case", 14, order=c["id"], case=old["id"])])], {**old, "name": name, "email": email}
         if old:
             return [], old
-        now = x.now()
-        r = {"id": n, "order": c["id"], "kind": kind, "created": now, "name": name, "email": email, "what": what, "wish": wish, "by": by, "status": NEW, "answer": "", "closed": 0}
+        r = {"id": n, "order": c["id"], "kind": kind, "created": now, "name": name, "email": email, "what": what, "wish": wish, "by": by, "status": NEW, "answer": "", "closed": 0,
+             "note": what if by != SELF else "", "day": day or js.today(now)}
+        if by != SELF:
+            r["what"] = ""                 # what staff write down is for the staff
         more = {"ttl": now // 1000 + 30 * 86400} if c["test"] else {}
         ops = [put("CASE", f"{key(c['id'])}#{key(n)}", {**r, **more}), _mark(c, _flag([*rows, r]))]
         if not c["test"]:                  # never for a test order: anyone can write any address there
@@ -198,6 +216,8 @@ def answer(x, order: int, n: int, status, words: str) -> None:
         raise Bad("Ogiltig status")
     if status == NO and not words:
         raise Bad("Skriv varför, så att kunden får veta")
+    if status == NO and not terms(x)["arn"]:
+        raise Bad("Välj först under Villkor och returer om ni deltar i ARN:s prövning. Lagen kräver att kunden får veta det när ni säger nej.")
 
     def fn():
         o, rows = orders.by_id(x, order), cases(x, order)
@@ -217,16 +237,26 @@ def answer(x, order: int, n: int, status, words: str) -> None:
 
 
 # ---------- mails ----------
+def _when(r: dict) -> str:
+    return _clock(r["created"]) + ", svensk tid" if r["by"] == SELF else js.sv_date(r["day"])
+
+
 def _said(r: dict, ref: str) -> str:
-    return "\n".join(filter(None, [f"Mottaget: {_clock(r['created'])}, svensk tid", f"Ordernummer: {ref}", f"Namn: {r['name']}", f"E-post: {r['email']}",
+    return "\n".join(filter(None, [f"Mottaget: {_when(r)}", f"Ordernummer: {ref}" if ref else "", f"Namn: {r['name']}" if r["name"] else "", f"E-post: {r['email']}",
                                    "Meddelande: Jag ångrar köpet." if r["kind"] == UNDO else "", f"Ditt meddelande: {r['what']}" if r["what"] else "", f"Önskemål: {r['wish']}" if r["wish"] else ""]))
 
 
-def _next(o: dict | None) -> str:
-    """What the customer does now."""
-    if o and not o.get("collected"):
-        return "Du har inte hämtat varan, så du behöver inte göra något mer. Vi hör av oss om återbetalningen."
-    return "Lämna eller skicka tillbaka varan inom 14 dagar från i dag. Vi betalar tillbaka när vi har fått den eller du har visat att den är skickad."
+def _next(x, o: dict | None, day: str) -> str:
+    """What the customer does now. Staff may have forgotten to press Hämtad, so nobody is told that nothing was collected."""
+    if end := _over(x, o, day):
+        return f"Tiden för att ångra köpet gick ut den {js.sv_date(end)}. Vi läser ditt meddelande ändå och svarar om vi kan ta emot varan. Skicka inte tillbaka den innan dess."
+    when = "inom 14 dagar från att du ångrade dig. Vi betalar tillbaka när vi har fått den eller du har visat att den är skickad."
+    return f"Lämna eller skicka tillbaka varan {when}" if o and o["status"] == FETCHED else \
+        f"Har du inte hämtat varan behöver du inte göra något mer. Har du hämtat den lämnar eller skickar du tillbaka den {when}"
+
+
+def _due(day: str) -> str:
+    return (date.fromisoformat(day) + timedelta(14)).isoformat()
 
 
 def send(x, j: dict, o: dict, out) -> None:
@@ -240,34 +270,44 @@ def send(x, j: dict, o: dict, out) -> None:
         kr = js.thousands(r["amount"], " ") + " kr"
         if kind == "refund_failed":
             return out(x, mail.own(x), f"Återbetalningen misslyckades: {o['ref']}", {
-                "heading": "Återbetalningen misslyckades", "image": "", "why": "Du får det här för att du sköter webbutiken.", "button": link,
+                "heading": "Återbetalningen misslyckades", "image": "", "why": "Du får det här för att du sköter webbutiken.", **({} if o["hidden"] else {"button": link}),
                 "body": f"{kr} till order {o['ref']} kom inte fram till kunden. Pengarna går tillbaka till ert Stripe-konto. Kom överens med kunden om ett annat sätt att betala."})
         return out(x, o["email"], f"Återbetalning för order {o['ref']}", {
             "heading": "Vi har skickat dina pengar", "why": why,
             "body": f"Vi har betalat tillbaka {kr} för {o['product_name']}, order {o['ref']}.\n\nPengarna går till samma betalsätt som du använde. Det brukar ta 5–10 bankdagar. "
                     "Har du nyss betalat kan köpet i stället försvinna från ditt kontoutdrag."})
-    r = x.store.get("CASE", f"{key(o['id'])}#{key(j['case'])}") if j.get("case") else {
-        "kind": j["about"], "created": j["created"], "name": o["name"], "email": o["email"], "what": o["message"], "wish": ""}
+    known = bool(j.get("case"))
+    # Without a known order anybody may have typed this address, so nothing that was typed is sent to it, only a number of the right form.
+    r = x.store.get("CASE", f"{key(o['id'])}#{key(j['case'])}") if known else {
+        "kind": j["about"], "created": j["created"], "day": js.today(j["created"]), "by": SELF, "name": "", "email": o["email"], "what": "", "wish": ""}
     if not r:
         return
-    undo = r["kind"] == UNDO
-    ref = o["ref"] if j.get("case") else "se ditt meddelande"
+    if known and js.ascii_lower(r["email"]) != js.ascii_lower(o["email"]):
+        r = {**r, "name": "", "what": "", "wish": ""}
+    undo, ref = r["kind"] == UNDO, o["ref"] if known else j["said"]
+    if kind == "case_shop" and not known:
+        return out(x, mail.own(x), f"{r['kind']}: köpet hittades inte", {
+            "heading": "En kund har ångrat ett köp" if undo else "En kund har reklamerat en vara", "image": "", "button": {**link, "t": "Öppna meddelandet"}, "why": "Du får det här för att du sköter webbutiken.",
+            "body": f"Uppgifterna stämmer inte med någon beställning. Leta upp köpet och kontakta kunden.\n\nMottaget: {_when(r)}\n\n" +
+                    (f"Meddelandet gäller ändå. Betala tillbaka senast {js.sv_date(_due(r['day']))}. Har kunden hämtat varan får ni vänta tills den är tillbaka." if undo else "Svara kunden så snart ni kan.")})
     if kind == "case_shop":
+        end = _over(x, o, r["day"]) if undo else ""
         return out(x, mail.own(x), f"{r['kind']}: {o['product_name']}", {
             "heading": "En kund har ångrat sitt köp" if undo else "En kund har reklamerat en vara", "image": "", "button": link, "why": "Du får det här för att du sköter webbutiken.",
-            "body": f"Ordernummer: {o['ref']}\nProdukt: {o['product_name']}\nMottaget: {_clock(r['created'])}\n\n" +
-                    (f"Betala tillbaka senast {js.sv_date(js.today(r['created'] + 14 * DAY))}. Har kunden hämtat varan får ni vänta tills den är tillbaka." if undo else "Svara kunden så snart ni kan.")})
+            "body": f"Ordernummer: {o['ref']}\nProdukt: {o['product_name']}\nMottaget: {_when(r)}\n\n" +
+                    (f"Meddelandet kom efter sista dagen, {js.sv_date(end)}. Ni bestämmer själva om ni tar emot varan. Svara kunden." if end else
+                     f"Betala tillbaka senast {js.sv_date(_due(r['day']))}. Har kunden hämtat varan får ni vänta tills den är tillbaka." if undo else "Svara kunden så snart ni kan.")})
     if kind == "case":
-        return out(x, r["email"], f"Vi har fått ditt meddelande{'' if ref.startswith('se') else ' om order ' + ref}", {
+        return out(x, r["email"], f"Vi har fått ditt meddelande{' om order ' + ref if ref else ''}", {
             "heading": "Vi har fått ditt meddelande", "why": why,
             "body": f"Det här är ditt kvitto på att vi har tagit emot meddelandet.\n\n{_said(r, ref)}\n\n" +
-                    (_next(o if j.get("case") else None) if undo else "Vi svarar så snart vi kan. Skicka gärna bilder på felet genom att svara på det här mejlet.") +
+                    (_next(x, o if known else None, r["day"]) if undo else "Vi svarar så snart vi kan. Skicka gärna bilder på felet genom att svara på det här mejlet.") +
                     f"\n\nFrågor? Ring {PHONE} eller mejla {MAIL}."})
-    refused = r["status"] == NO
+    board = r["status"] == NO or not undo  # a claim can also be refused in part
     out(x, r["email"], f"Svar om order {o['ref']}", {
         "heading": "Svar från butiken", "why": why,
         "body": r["answer"] + (f"\n\nÄr du inte nöjd med beslutet kan du vända dig till {ARN}. " +
-                               {"ja": "Vi deltar i nämndens prövning.", "nej": "Vi deltar inte i nämndens prövning."}.get(terms(x)["arn"], "") if refused else "") +
+                               {"ja": "Vi deltar i nämndens prövning.", "nej": "Vi deltar inte i nämndens prövning."}.get(terms(x)["arn"], "") if board else "") +
                 f"\n\nFrågor? Ring {PHONE} eller mejla {MAIL}."})
 
 
@@ -313,8 +353,8 @@ def _undo_check(x, simple, f: dict, o: dict | None) -> Page:
     rows = [("Ordernummer", f["order"]), ("Vara", o["product_name"] if o else ""), ("Namn", f["namn"]), ("Kvittot skickas till", f["epost"])]
     note = "" if o else '<p class="msg">Vi hittar ingen beställning med det numret och den e-postadressen. Kontrollera uppgifterna. Stämmer de skickar du ändå, så letar vi upp köpet.</p>'
     return simple(x, "Ångra avtalet", "Vill du ångra köpet?", f'{note}<ul class="spec">{"".join(f"<li><span>{a}</span><b class=\"b\">{esc(b)}</b></li>" for a, b in rows if b)}</ul>'
-                  f'<form class="arende" method="post" action="/angra">{ROBOT}{_hidden(f)}<button class="btn xl" name="bekrafta" value="1">Bekräfta att jag ångrar avtalet</button></form>'
-                  f'<p><a class="u" href="/angra">Ändra uppgifterna</a></p>')
+                  f'<form class="arende" method="post" action="/angra">{ROBOT}{_hidden(f)}<button class="btn xl" name="bekrafta" value="1">Bekräfta att jag ångrar avtalet</button></form><p>{_next(x, o, js.today(x.now()))}</p>'
+                  f'<form class="arende" method="post" action="/angra">{_hidden(f)}<button class="btn o" name="andra" value="1">Ändra uppgifterna</button></form>')
 
 
 def _claim_form(x, simple, f: dict, err="", code=200) -> Page:
@@ -332,7 +372,7 @@ def _receipt(x, simple, r: dict, ref: str, o: dict | None) -> Page:
     told = ("Det här är en testorder, så inget mejl skickas." if silent else "Spara den här sidan som kvitto." if not x.cfg.local and not x.conf("mail").get("ready")
             else f"Vi skickar ett kvitto till {r['email']}.")
     return simple(x, "Mottaget", "Vi har fått ditt meddelande", f'<p class="lead">{esc(told)}</p><p class="kvitto">{esc(_said(r, ref)).replace(chr(10), "<br>")}</p>'
-                  f'<p>{_next(o) if undo else "Vi svarar så snart vi kan."}</p><p>Frågor? {CALL}</p>')
+                  f'<p>{_next(x, o, r["day"]) if undo else "Vi svarar så snart vi kan."}</p><p>Frågor? {CALL}</p>')
 
 
 def _find(x, f: dict) -> dict | None:
@@ -367,6 +407,8 @@ def post(x, path: str, b: Query, simple, new_order) -> Page:
     form = _undo_form if undo else _claim_form
     if b.get("webb"):                      # only robots fill in the hidden field
         return Page(303, to=path)
+    if undo and b.get("andra") == "1":
+        return _undo_form(x, simple, f)
     if not f["namn"] or not ADDRESS.fullmatch(f["epost"]) or (undo and not f["order"]) or (not undo and not f["fel"]):
         return form(x, simple, f, "Fyll i alla rutor och en giltig e-postadress.", 400)
     if "://" in f["namn"] or "www." in f["namn"].lower():  # the receipt goes to a typed address, so it may not carry a link
@@ -376,27 +418,31 @@ def post(x, path: str, b: Query, simple, new_order) -> Page:
     o = _find(x, f)
     if undo and b.get("bekrafta") != "1":
         return _undo_check(x, simple, f, o)
-    # A known customer may always undo. Everybody else is counted, so nobody can use the form to send mail to strangers.
-    if not (undo and o) and not (x.store.allow("r" + js.ascii_lower(f["epost"]), 5, HOUR, sliding=False) and x.store.allow("r*", 60, HOUR, sliding=False)):
+    # A known customer may always undo. Strangers are counted together, but can never use up a known customer's tries.
+    allow = lambda k, most: x.store.allow(k, most, HOUR, sliding=False)
+    if not (undo or allow(f"r?{o['id']}", 10) if o else allow("r" + js.ascii_lower(f["epost"]), 5) and allow("r*undo" if undo else "r*claim", 40)):
         return form(x, simple, f, f"Vi har fått många meddelanden på kort tid. Ring {PHONE} eller mejla {MAIL}, det gäller lika mycket.", 429)
     kind = UNDO if undo else CLAIM
     if o:
         r = register(x, o, kind, f["namn"], f["epost"], "" if undo else f["fel"], "" if undo else f["vill"])
         return _receipt(x, simple, r, o["ref"], o)
     said = f"{kind.upper()}\nOrdernummer enligt kunden: {f['order'] or 'saknas'}" + ("\nJag ångrar köpet." if undo else f"\n{f['fel']}\nÖnskemål: {f['vill']}")
+    if undo:
+        said += f"\n\nStämmer köpet betalar ni tillbaka senast {js.sv_date(_due(js.today(x.now())))}."
     row = new_order(x, kind="question", name=f["namn"], email=f["epost"], message=said)
-    orders.question(x, row, [job(x.now(), "case", 14, order=row["id"], about=kind)])
+    number = f["order"] if re.fullmatch("NS-[0-9A-F]{8}", f["order"]) else ""
+    orders.question(x, row, [job(x.now(), k, 14, order=row["id"], about=kind, said=number) for k in ("case", "case_shop")])
     log("INFO", "case_without_order", kind=kind)
-    return _receipt(x, simple, {"kind": kind, "created": x.now(), "name": f["namn"], "email": f["epost"], "what": "" if undo else f["fel"], "wish": "" if undo else f["vill"]}, f["order"] or "saknas", None)
+    return _receipt(x, simple, {"kind": kind, "created": x.now(), "day": js.today(x.now()), "by": SELF, "name": f["namn"], "email": f["epost"], "what": "" if undo else f["fel"], "wish": "" if undo else f["vill"]}, f["order"] or "saknas", None)
 
 
 # ---------- the admin app ----------
 def _detail(x, o: dict) -> dict:
-    t, got = terms(x), o.get("collected") or 0
-    return {"left": refunds.left(o), "refunded": refunds.back(o), "test": o["pay"] == "Test", "collected": got, "days": t["days"], "last": last_day(got, t["days"]) if got else "",
+    t, got = terms(x, o), o.get("collected") or 0
+    return {"left": refunds.left(o), "refunded": refunds.back(o), "test": o["pay"] == "Test", "collected": got, "fetched": bool(got) or o["status"] == FETCHED, "free": t["free"], "days": t["days"], "last": last_day(got, t["days"]) if got else "",
             "refunds": [{k: r[k] for k in ("id", "amount", "status", "created", "by", "why")} for r in sorted(refunds.rows(x, o["id"]), key=lambda r: r["created"])],
-            "cases": [{**{k: c[k] for k in ("id", "kind", "created", "name", "email", "what", "wish", "by", "status", "answer", "closed")},
-                       "due": js.today(c["created"] + 14 * DAY), "late": bool(got) and c["kind"] == UNDO and js.today(c["created"]) > last_day(got, t["days"])} for c in cases(x, o["id"])]}
+            "cases": [{**{k: c[k] for k in ("id", "kind", "created", "name", "email", "what", "wish", "by", "status", "answer", "closed", "note", "day")},
+                       "due": _due(c["day"]), "late": c["kind"] == UNDO and bool(_over(x, o, c["day"]))} for c in cases(x, o["id"])]}
 
 
 def manage(x, m: str, parts: list[str], b: dict, me: dict) -> ApiResult | None:
@@ -435,7 +481,15 @@ def manage(x, m: str, parts: list[str], b: dict, me: dict) -> ApiResult | None:
             raise Bad("Ogiltigt val")
         if o["status"] == WAITING:
             raise Bad("Kunden betalar just nu. Vänta tills betalningen är klar.")
-        register(x, o, kind, o["name"], o["email"], text(b.get("what"), "Texten", 2000, kind == CLAIM), by=me["username"])
+        now = js.today(x.now())
+        day = js.string(b.get("day")) or now
+        try:
+            ok = o["created"][:10] <= date.fromisoformat(day).isoformat() <= now
+        except ValueError:
+            ok = False
+        if not ok:
+            raise Bad("Välj en dag från köpet till och med i dag")
+        register(x, o, kind, o["name"], o["email"], text(b.get("what"), "Texten", 2000, kind == CLAIM), by=me["username"], day=day)
         return ApiResult()
     if m == "PUT" and what == "case":
         answer(x, o["id"], js.ident(b.get("id")), b.get("status"), text(b.get("answer"), "Svaret", 2000))

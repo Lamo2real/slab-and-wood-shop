@@ -183,7 +183,7 @@ test('admin page: colours can be told apart', () => {
 test('admin page: money back from the order, once and with the amount that was on screen', async () => {
   let r = AFTER; const b = await open('#/orders/3', { orders: [ORDER], 'returns/3': () => r, 'POST returns/3/refund': () => { r = { ...AFTER, left: 0, refunded: 1000, refunds: [{ id: 'a', amount: 1000, status: 'succeeded', created: 1, by: 'anna', why: '' }] }; return { status: 'succeeded' }; } });
   await b.press(b.button('Återbetala')); const d = b.$('dialog'); assert.match(d.textContent, /samma kort eller konto/);
-  assert.equal(b.field('amount').value, '1000'); d.querySelector('form').fire('submit'); d.close(); await settle();
+  assert.equal(b.field('amount').value, '1000'); await b.press(b.button('Betala tillbaka 1\u00a0000 kr'));
   const sent = b.calls.filter(c => c[1] === 'returns/3/refund'); assert.equal(sent.length, 1); assert.deepEqual({ ...sent[0][2] }, { amount: '1000', restock: true, seen: 0 });
   assert.match(b.text(), /Återbetalt/); assert.ok(!b.$$('button').some(x => x.textContent === 'Återbetala'));
 });
@@ -197,4 +197,12 @@ test('admin page: a customer who undid the purchase is shown first, and closing 
 
 test('admin page: terms say what is missing', async () => {
   const b = await open('#/terms'); assert.equal(b.title(), 'Villkor och returer'); assert.match(b.text(), /Saknas: företagets namn, organisationsnummer/);
+});
+
+test('admin page: an answer that could not be saved is still there to send again', async () => {
+  let down = true; const c = { id: 1, kind: 'Reklamation', created: 1, day: '2026-05-01', note: '', name: 'Kund', email: 'k@example.test', what: 'Repa', wish: '', by: 'Kunden', status: 'Ny', answer: '', closed: 0, due: '2026-05-15', late: false };
+  const b = await open('#/orders/3', { orders: [ORDER], 'returns/3': { ...AFTER, cases: [c] }, 'PUT returns/3/case': () => down ? 'lost' : {} });
+  await b.press(b.button('Säg nej')); b.type(b.$('dialog').querySelector('textarea'), 'Ett långt svar'); await b.press(b.button('Skicka'));
+  assert.equal(b.$('dialog').querySelector('textarea').value, 'Ett långt svar'); down = false; await b.press(b.button('Skicka'));
+  assert.ok(!b.$('dialog')); assert.equal(b.calls.filter(c => c[0] === 'PUT').at(-1)[2].answer, 'Ett långt svar');
 });

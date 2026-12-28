@@ -118,6 +118,11 @@ def checks(shop: str, admin: str, apis: dict[str, str], visible: bool) -> list:
         need(not cors or r.head.get("access-control-allow-origin") == "*", "no access-control-allow-origin")
         safe(r, hidden)
 
+    def undo():                      # the law wants this open at all times, also when the shop is closed
+        for path, words in (("/angra", "Fortsätt"), ("/reklamera", "Skicka reklamationen"), ("/kopvillkor", "Ångerblankett")):
+            r = ask(shop, path)
+            need(r.code == 200 and words in r.text, f"{path}: status {r.code}")
+
     def to_https():
         for u in (shop, admin):
             r = ask(u.replace("https://", "http://"), "/")
@@ -134,6 +139,7 @@ def checks(shop: str, admin: str, apis: dict[str, str], visible: bool) -> list:
         ("form from another site is refused", foreign_form),
         ("form from the shop is let in", own_form),
         ("a purchase reaches the price check", purchase),
+        ("undo, complain and terms are open", undo),
         ("missing picture gives the shop's page", lambda: page(ask(shop, "/img/finns-inte.jpg"), 404)),
         ("missing picture in admin", no_admin_picture),
         ("path with dots", lambda: odd("/%2e%2e/x")),

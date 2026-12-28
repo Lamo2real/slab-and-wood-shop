@@ -40,6 +40,14 @@ Edit `app/theme.css` or `app/make_views.py`, then run `python3 app/make_views.py
 
 An order keeps the plank off the shelf while the customer pays, for about half an hour. The cookie `kop` lets the same browser find its own unfinished order again. Staff can end one with Avsluta köpet under Beställningar: Stripe decides if it was paid. If the key is dead and an hour has passed since the payment page closed, staff look up the order at Stripe and choose themselves.
 
+## Returns, complaints and refunds
+
+`app/slab/returns.py` holds the terms, the customer pages `/angra`, `/reklamera` and `/kopvillkor`, and the cases staff answer. `app/slab/refunds.py` sends money back through Stripe. The rules follow distansavtalslagen (2005:59), with the withdrawal function required since 19 June 2026, and konsumentköplagen (2022:260). The shop sets its own terms under Villkor och returer and can only be kinder than the law. Company details left empty there are missing on the page.
+
+A refund is written down before Stripe is asked, and always asked for with the same key, so a lost answer or a second press never pays twice. The worker checks unsettled refunds. The Stripe key needs Charges and Refunds: Write.
+
+This part exists only in Python. The Node files lack it, and `app/tests/parity.py` cuts the terms out of the order mail before it compares.
+
 ## Statistics
 
 `app/slab/stats.py` calculates and `app/admin/stats.js` shows. Only real, paid orders that are not cancelled count. The page opens on the current month.

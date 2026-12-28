@@ -104,7 +104,7 @@ class Handler(BaseHTTPRequestHandler):
             return 200, h
         if parts[0].startswith("refunds"):
             return self.refunds(f, b)
-        if len(parts) == 2:
+        if len(parts) == 2 and self.command == "POST":
             i = self.headers["idempotency-key"]
             if i not in f.idem:
                 id = f"cs_{len(f.idem) + 1}"
@@ -113,6 +113,8 @@ class Handler(BaseHTTPRequestHandler):
                     "amount_total": int(b["line_items[0][price_data][unit_amount]"]), "currency": "sek",
                     "client_reference_id": b["client_reference_id"], "payment_intent": "pi_" + id}
             return 200, f.idem[i]
+        if parts[1].startswith("sessions?payment_intent="):
+            return 200, {"data": [s for s in f.pages.values() if s.get("payment_intent") == parts[1].split("=")[1]]}
         s = f.pages[parts[2]]
         if len(parts) == 4:
             if s["status"] != "open":

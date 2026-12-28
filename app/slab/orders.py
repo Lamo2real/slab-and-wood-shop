@@ -16,7 +16,7 @@ STRIPE = ("SETTING", "stripe")
 EMPTY = {"product_id": None, "product_name": "", "wood": "", "category": "", "amount": None, "rea": 0, "discount": 0,
          "discount_code": "", "discount_id": None, "dpk": "", "store": "", "pay": "", "name": "", "phone": "", "city": "",
          "email": "", "message": "", "status": "Ny", "test": 0, "paid": 0, "hidden": 0, "token": "", "session": "",
-         "expires": 0, "base": "", "browser": "", "collected": 0, "intent": "", "refunded": 0, "case": ""}
+         "expires": 0, "base": "", "browser": "", "collected": 0, "intent": "", "refunded": 0, "case": "", "days": 0, "free": 0}
 
 
 def _tx(x, fn):
@@ -191,10 +191,11 @@ def reserve(x, o: dict, p: dict, code: str, rev: int) -> str:
 
 
 def question(x, o: dict, more: list[Op] = ()) -> None:
+    """more: other mails than the usual one to the shop."""
     o = {**EMPTY, **o, "kind": "question"}
     o["id"] = o.get("id") or x.store.next_id("order")
     _tx(x, lambda: ([put("ORDER", key(o["id"]), o), put("REF#" + o["ref"], "-", {"id": o["id"]}),
-                     _mail(x, "question_shop", o), *more], None))
+                     *(more or [_mail(x, "question_shop", o)])], None))
     x.kick()
 
 
@@ -279,8 +280,8 @@ def set_status(x, id: int, status, was=None) -> None:
         got = {FETCHED: o.get("collected") or x.now(), CANCELLED: o.get("collected") or 0}.get(status, 0)
         if _real(o) and (o["status"] == CANCELLED) != back:  # cancelling returns the item to stock, undoing takes it back
             ops = _give_back(x, o) if back else _take_again(x, o)
-        return [update("ORDER", key(id), "SET #status = :new, #collected = :got", "#status = :old AND #hidden = :zero",
-                       new=status, old=o["status"], zero=0, got=got), *ops], None
+        return [update("ORDER", key(id), "SET #status = :new, #collected = :got", "#status = :old AND #hidden = :zero"
+                       + (" AND (attribute_not_exists(#refunded) OR #refunded = :zero)" if o["status"] == CANCELLED else ""), new=status, old=o["status"], zero=0, got=got), *ops], None
     _tx(x, fn)
 
 
@@ -293,7 +294,7 @@ def remove(x, id: int) -> None:
             raise Bad("Kunden väntar på svar. Avsluta ärendet först.")
         if x.store.query("REFUNDING", prefix=key(id) + "#"):
             raise Bad("En återbetalning är på väg. Vänta tills den är klar.")
-        same_status = {"cond": "#status = :old AND #hidden = :zero", "old": o["status"], "zero": 0}
+        same_status = {"cond": "#status = :old AND #hidden = :zero AND (attribute_not_exists(#case) OR #case = :none)", "old": o["status"], "zero": 0, "none": ""}
         if _real(o) and o["paid"]:  # the sale stays in the statistics, the customer does not
             gone = dict.fromkeys(("name", "phone", "email", "message", "token", "session", "browser"), "")
             if set(o.get("city") or "") & set("0123456789,"):  # more than a town, maybe a street address
@@ -302,6 +303,9 @@ def remove(x, id: int) -> None:
             ops = [update("ORDER", key(id), f"SET {sets}, #hidden = :one", **same_status, **gone, one=1)]
         else:
             ops = [delete("ORDER", key(id), **same_status)]
+            ops += [delete("REFUND", f"{key(id)}#{r['id']}") for r in x.store.query("REFUND", prefix=key(id) + "#")]
+            if o.get("intent"):
+                ops.append(delete("CS#" + o["intent"], "-"))
         ops.append(delete("REF#" + o["ref"], "-"))
         ops += [delete("CASE", f"{key(id)}#{key(c['id'])}") for c in x.store.query("CASE", prefix=key(id) + "#")]
         if o["session"]:

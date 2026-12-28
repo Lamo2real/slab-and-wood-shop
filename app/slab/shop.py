@@ -713,7 +713,8 @@ def _buy(x, p, b, f, mine, kop) -> Page:
         if r := own(False):
             return r
         open_ = None
-    o = new_order(x, product_id=p["id"], product_name=p["name"], wood=p["wood"], category=p["category"], amount=c["total"], rea=p["price"] - c["total"] - c["off"], discount=c["off"],
+    promised = returns.terms(x)
+    o = new_order(x, days=promised["days"], free=promised["free"], product_id=p["id"], product_name=p["name"], wood=p["wood"], category=p["category"], amount=c["total"], rea=p["price"] - c["total"] - c["off"], discount=c["off"],
                   discount_code=c["code"] if c["off"] else "", discount_id=d.get("id"), dpk=d.get("dpk") or "", store=f["butik"], pay="Stripe" if pay else "Test",
                   name=f["namn"], phone=f["telefon"], city=town(f["ort"]), email=f["epost"], status=orders.WAITING if pay else "Ny", test=test,
                   token=secrets.token_hex(18), expires=x.now() // 1000 + 1860, browser=vault.sha(kop) if kop else "")
